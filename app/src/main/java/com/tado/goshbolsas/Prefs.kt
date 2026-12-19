@@ -10,6 +10,7 @@ object Prefs {
     fun setSaltar(c: Context, v: Boolean) = c.getSharedPreferences(NAME, 0).edit().putBoolean("saltar", v).apply()
     fun autoUpdate(c: Context) = c.getSharedPreferences(NAME, 0).getBoolean("auto_update", true)
     fun setAutoUpdate(c: Context, v: Boolean) = c.getSharedPreferences(NAME, 0).edit().putBoolean("auto_update", v).apply()
-    fun diag(c: Context) = c.getSharedPreferences(NAME, 0).getBoolean("diag", true)
-    fun setDiag(c: Context, v: Boolean) = c.getSharedPreferences(NAME, 0).edit().putBoolean("diag", v).apply()
+    // Apagado por defecto: guardar la pantalla cada 1,5 s cargaba mucho los celulares sencillos.
+    fun diag(c: Context) = c.getSharedPreferences(NAME, 0).getBoolean("diag_v2", false)
+    fun setDiag(c: Context, v: Boolean) = c.getSharedPreferences(NAME, 0).edit().putBoolean("diag_v2", v).apply()
 }

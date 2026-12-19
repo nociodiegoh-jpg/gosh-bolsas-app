@@ -57,7 +57,13 @@ class BolsaService : AccessibilityService() {
         log("Servicio conectado")
         // Si algo falla sin capturar, lo dejamos anotado en el registro antes de que Android reinicie el servicio.
         val prev = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { t, ex -> try { log("CRASH: $ex ${ex.stackTrace.take(4)}") } catch (_: Throwable) {}; prev?.uncaughtException(t, ex) }
+        Thread.setDefaultUncaughtExceptionHandler { t, ex ->
+            // Se escribe directo (el proceso va a morir) y queda en la cola para enviarse al volver.
+            val m = "CRASH: $ex ${ex.stackTrace.take(5)}"
+            try { File(filesDir, "registro.txt").appendText("${stamp()} $m\n") } catch (_: Throwable) {}
+            try { Cuenta.encolar(this, "log", m) } catch (_: Throwable) {}
+            prev?.uncaughtException(t, ex)
+        }
         h.postDelayed(updRunnable, 20_000)
         h.postDelayed(envioRunnable, 30_000)
     }
@@ -126,7 +132,7 @@ class BolsaService : AccessibilityService() {
         log("Instalador: toqué '${txt(b)}'")
     }
 
-    override fun onDestroy() { log("Servicio detenido por Android"); h.removeCallbacks(updRunnable); h.removeCallbacks(instalarRunnable); h.removeCallbacks(envioRunnable); hideOverlay(); super.onDestroy() }
+    override fun onDestroy() { log("Servicio detenido por Android"); io.shutdown(); h.removeCallbacks(updRunnable); h.removeCallbacks(instalarRunnable); h.removeCallbacks(envioRunnable); hideOverlay(); super.onDestroy() }
 
     // ---------- Botón flotante (encender / apagar) ----------
     private var overlay: TextView? = null
@@ -262,7 +268,7 @@ class BolsaService : AccessibilityService() {
                         } else {
                             ultimaGanancia = clave; ultimaGananciaAt = now
                             Stats.sumar(this, esBC, cant)
-                            Cuenta.encolar(this, "captura", null, if (esBC) "bc" else "monedas", cant)
+                            io.execute { Cuenta.encolar(this, "captura", null, if (esBC) "bc" else "monedas", cant) }
                             log("GANADO: ${Stats.fmt(cant)} ${if (esBC) "BC" else "monedas"}")
                         }
                     }
@@ -470,7 +476,8 @@ class BolsaService : AccessibilityService() {
         }
 
         // Captura de pantalla solo como respaldo para tarjetas sin la etiqueta "Recompensas".
-        if (Build.VERSION.SDK_INT >= 30 && cards.none { it.etiqueta && libre(it.nombre, now) }) {
+        // (pesada: copia toda la pantalla en memoria; como mucho una vez cada 4 s)
+        if (Build.VERSION.SDK_INT >= 30 && cards.none { it.etiqueta && libre(it.nombre, now) } && (shotBusy || now - shotAt > 4000)) {
             if (shotBusy && now - shotAt < 2000) { requestScan(100); return }
             shotBusy = true; shotAt = now
             takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
@@ -479,8 +486,7 @@ class BolsaService : AccessibilityService() {
                     var conColor: Tarjeta? = null
                     try {
                         val hb = res.hardwareBuffer
-                        val bmp = Bitmap.wrapHardwareBuffer(hb, res.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
-                        hb.close()
+                        val bmp = try { Bitmap.wrapHardwareBuffer(hb, res.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false) } finally { hb.close() }
                         if (bmp != null) {
                             conColor = cards.firstOrNull { c ->
                                 libre(c.nombre, SystemClock.uptimeMillis()) &&
@@ -645,10 +651,14 @@ class BolsaService : AccessibilityService() {
         val key = body.toString().replace(Regex("\\d"), "")
         if (key == lastDumpKey) return
         lastDumpKey = key
-        val sb = StringBuilder("=== ${stamp()} paquete=$pkg ===\n").append(body)
-        val dir = File(filesDir, "dumps").apply { mkdirs() }
-        File(dir, "pantalla_${System.currentTimeMillis()}.txt").writeText(sb.toString())
-        dir.listFiles()?.sortedBy { it.name }?.dropLast(120)?.forEach { it.delete() }
+        val texto = "=== ${stamp()} paquete=$pkg ===\n$body"
+        try { io.execute {
+            try {
+                val dir = File(filesDir, "dumps").apply { mkdirs() }
+                File(dir, "pantalla_${System.currentTimeMillis()}.txt").writeText(texto)
+                dir.listFiles()?.sortedBy { it.name }?.dropLast(120)?.forEach { it.delete() }
+            } catch (_: Throwable) {}
+        } } catch (_: Throwable) {}
     }
 
     private fun dumpNode(n: AccessibilityNodeInfo?, d: Int, sb: StringBuilder) {
@@ -667,14 +677,23 @@ class BolsaService : AccessibilityService() {
         for (i in 0 until n.childCount) dumpNode(n.getChild(i), d + 1, sb)
     }
 
+    // Todo lo que escribe archivos va en un hilo aparte: si el hilo principal se traba,
+    // Android marca el servicio como "No funciona" y lo apaga.
+    private val io = java.util.concurrent.Executors.newSingleThreadExecutor()
+
     private fun log(msg: String) {
+        val linea = "${stamp()} $msg\n"
         try {
-            val f = File(filesDir, "registro.txt")
-            // Que el registro no crezca sin límite toda la noche: se queda con lo último.
-            if (f.length() > 300_000) { val t = f.readText(); f.writeText(t.substring(t.length - 150_000)) }
-            f.appendText("${stamp()} $msg\n")
+            io.execute {
+                try {
+                    val f = File(filesDir, "registro.txt")
+                    // Que el registro no crezca sin límite toda la noche: se queda con lo último.
+                    if (f.length() > 300_000) { val t = f.readText(); f.writeText(t.substring(t.length - 150_000)) }
+                    f.appendText(linea)
+                } catch (_: Throwable) {}
+                Cuenta.encolar(this, "log", msg)
+            }
         } catch (_: Throwable) {}
-        Cuenta.encolar(this, "log", msg)
     }
 
     private var avisoSinCuenta = 0L
