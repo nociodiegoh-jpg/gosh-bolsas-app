@@ -15,7 +15,7 @@ import java.net.URL
  * y abre el instalador de Android. Android siempre pide un toque en "Instalar" (sin root no se puede evitar).
  */
 object Updater {
-    private const val BASE = "https://github.com/nociodiegoh-jpg/gosh-bolsas/releases/download/ultima/"
+    private const val BASE = "https://github.com/nociodiegoh-jpg/gosh-bolsas-app/releases/download/ultima/"
     @Volatile private var trabajando = false
     @Volatile var ultimoEstado = ""
     @Volatile var ultimoAviso = 0L
