@@ -66,6 +66,7 @@ class BolsaService : AccessibilityService() {
         }
         h.postDelayed(updRunnable, 20_000)
         h.postDelayed(envioRunnable, 30_000)
+        try { bateria.iniciar() } catch (_: Throwable) {}
     }
 
     // Envía capturas y registro de la cuenta al servidor cada 2 minutos.
@@ -87,6 +88,7 @@ class BolsaService : AccessibilityService() {
             h.postDelayed(this, 10 * 60_000L)
         }
     }
+    private val bateria by lazy { Bateria(this) { log(it) } }
     private val instalarRunnable = Runnable { intentarInstalar() }
     private var lastPopupAt = 0L
     private fun intentarInstalar() {
@@ -132,7 +134,7 @@ class BolsaService : AccessibilityService() {
         log("Instalador: toqué '${txt(b)}'")
     }
 
-    override fun onDestroy() { log("Servicio detenido por Android"); io.shutdown(); h.removeCallbacks(updRunnable); h.removeCallbacks(instalarRunnable); h.removeCallbacks(envioRunnable); hideOverlay(); super.onDestroy() }
+    override fun onDestroy() { try { bateria.detener() } catch (_: Throwable) {}; log("Servicio detenido por Android"); io.shutdown(); h.removeCallbacks(updRunnable); h.removeCallbacks(instalarRunnable); h.removeCallbacks(envioRunnable); hideOverlay(); super.onDestroy() }
 
     // ---------- Botón flotante (encender / apagar) ----------
     private var overlay: TextView? = null
@@ -174,6 +176,7 @@ class BolsaService : AccessibilityService() {
                         Prefs.setAuto(this, !Prefs.auto(this)); paintOverlay()
                         log(if (Prefs.auto(this)) "Encendido desde el botón flotante" else "Apagado desde el botón flotante")
                         if (Prefs.auto(this)) { reiniciar(); requestScan(50) } else intentarInstalar()
+                        bateria.revisar()
                     }
                 }
             } } catch (t: Throwable) { log("ERROR botón: $t") }

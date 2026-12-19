@@ -47,6 +47,7 @@ class MainActivity : Activity() {
         swAuto = sw("Atrapar bolsas automáticamente", Prefs.auto(c)) { Prefs.setAuto(c, it); pintar() }
         aj.addView(swAuto)
         aj.addView(sw("Buscar bolsas en la lista EN VIVO", Prefs.saltar(c)) { Prefs.setSaltar(c, it) })
+        aj.addView(sw("Alarma \"¡Cárgame!\" con menos de 15 % de batería", Prefs.alarmaBateria(c)) { Prefs.setAlarmaBateria(c, it) })
         aj.addView(sw("Actualizarse sola (sin preguntar)", Prefs.autoUpdate(c)) { Prefs.setAutoUpdate(c, it) })
         aj.addView(sw("Modo diagnóstico (solo si te lo piden)", Prefs.diag(c)) { Prefs.setDiag(c, it) })
         aj.addView(Ui.boton(c, "🔋  Quitar ahorro de batería") {
