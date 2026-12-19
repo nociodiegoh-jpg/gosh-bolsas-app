@@ -101,6 +101,13 @@ class MainActivity : Activity() {
 
     private fun versionName() = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Throwable) { "?" }
 
+    /** Activada en Ajustes pero Android no la está corriendo (sale "No funciona"). */
+    private fun servicioCaido(): Boolean = try {
+        val am = getSystemService(ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager
+        servicioActivo() && am.getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+            .none { it.resolveInfo?.serviceInfo?.packageName == packageName }
+    } catch (_: Throwable) { false }
+
     private fun servicioActivo() = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
         ?.contains(packageName) == true
 
@@ -114,6 +121,7 @@ class MainActivity : Activity() {
         val on = servicioActivo(); val auto = Prefs.auto(c)
         val icono: String; val frase: String; val color: Int; val ayuda: String
         when {
+            on && servicioCaido() -> { icono = "⚠️"; frase = "Android la marcó como \"No funciona\""; color = Ui.ROJO; ayuda = "Toca el botón, entra a GOSH Bolsas, apágala y vuélvela a prender." }
             !on -> { icono = "⚠️"; frase = "Falta activar la app"; color = Ui.NARANJA; ayuda = "Toca el botón de abajo, busca GOSH Bolsas y actívala." }
             !auto -> { icono = "⏸️"; frase = "Apagada"; color = Ui.SUAVE; ayuda = "Préndela con el interruptor de Ajustes o con el botón redondo dentro de GOSH." }
             else -> { icono = "✅"; frase = "Lista para atrapar bolsas"; color = Ui.VERDE; ayuda = "Abre GOSH en la pestaña EN VIVO y déjala trabajando." }
@@ -121,7 +129,7 @@ class MainActivity : Activity() {
         estado.background = Ui.fondoRedondo(Ui.TARJETA, Ui.dp(c, 18).toFloat(), color, c)
         estado.addView(Ui.texto(c, "$icono  $frase", 20f, color, true))
         estado.addView(Ui.texto(c, ayuda, 14f, Ui.SUAVE))
-        if (!on) estado.addView(Ui.boton(c, "Activar GOSH Bolsas", Ui.NARANJA, 0xFF2A1200.toInt()) {
+        if (!on || servicioCaido()) estado.addView(Ui.boton(c, if (on) "Arreglar en Accesibilidad" else "Activar GOSH Bolsas", Ui.NARANJA, 0xFF2A1200.toInt()) {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
 
