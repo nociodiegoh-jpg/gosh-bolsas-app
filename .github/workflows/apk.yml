@@ -30,12 +30,9 @@ jobs:
       - name: Publicar en Releases
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          if gh release view ultima >/dev/null 2>&1; then
-            gh release upload ultima GoshBolsas.apk version.json --clobber
-            gh release edit ultima --notes "APK firmado, compilado de ${{ github.sha }}"
-          else
-            gh release create ultima GoshBolsas.apk version.json --title "GOSH Bolsas (última versión)" --notes "APK firmado, compilado de ${{ github.sha }}"
-          fi
+          # Se recrea en cada versión para que la etiqueta "ultima" apunte siempre al commit actual.
+          gh release delete ultima --cleanup-tag -y || true
+          gh release create ultima GoshBolsas.apk version.json --target "${{ github.sha }}" --title "GOSH Bolsas (última versión)" --notes "APK firmado, compilado de ${{ github.sha }}"
       - name: Borrar ejecuciones viejas
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
