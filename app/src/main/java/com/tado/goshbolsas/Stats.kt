@@ -8,15 +8,17 @@ import java.util.Locale
 /** Lleva la cuenta de monedas y BC capturados, y del tiempo que la app estuvo trabajando. */
 object Stats {
     private const val NAME = "gosh_stats"
-    // Valores que dio TADO: 7.000 monedas = 2.000 COP; 270 BC = 20.000 COP.
+    // Valores que dio TADO: 7.000 monedas = 2.000 COP. Los BC se convierten a monedas en GOSH
+    // con la tarifa que muestra "Convertir a monedas" (1 BC ≈ 305,43 monedas el 19-dic-2026).
     const val COP_POR_MONEDA = 2000.0 / 7000.0
-    const val COP_POR_BC = 20000.0 / 270.0
+    const val MONEDAS_POR_BC = 305.43492682
+    const val COP_POR_BC = MONEDAS_POR_BC * COP_POR_MONEDA
 
     private fun hoy() = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
     private fun sp(c: Context) = c.getSharedPreferences(NAME, 0)
 
-    /** Muestra un número como GOSH: 1,756 · 0.261 (hasta 3 decimales). */
-    fun fmt(v: Double): String = java.text.DecimalFormat("#,##0.###", java.text.DecimalFormatSymbols(Locale.US)).format(v)
+    /** Número al estilo colombiano: 1.756 · 0,261 (hasta 3 decimales). */
+    fun fmt(v: Double): String = Ui.num(v, 3)
 
     // Las cantidades se guardan en milésimas (los BC llegan con 3 decimales). Claves nuevas "_m":
     // las de versiones anteriores contaban mal los BC y quedan sin usar.

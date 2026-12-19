@@ -4,114 +4,163 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
-import android.widget.Button
+import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import java.text.NumberFormat
-import java.util.Locale
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.content.FileProvider
 import java.io.File
 
 class MainActivity : Activity() {
-    private lateinit var status: TextView
-    private lateinit var panel: TextView
+    private lateinit var estado: LinearLayout
+    private lateinit var ganancias: LinearLayout
+    private lateinit var estimado: LinearLayout
     private lateinit var swAuto: Switch
     private lateinit var upd: TextView
-    private lateinit var btnUpd: Button
-
-    private lateinit var cuenta: TextView
-    private lateinit var btnAdmin: Button
+    private lateinit var saludo: TextView
+    private lateinit var btnAdmin: View
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         if (!Cuenta.activa(this)) { startActivity(Intent(this, CuentaActivity::class.java)); finish(); return }
-        val l = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 96, 48, 48) }
-        l.addView(TextView(this).apply { text = "GOSH Bolsas"; textSize = 26f })
-        cuenta = TextView(this).apply { textSize = 14f; setPadding(0, 8, 0, 0) }
-        l.addView(cuenta)
-        btnAdmin = Button(this).apply { text = "Panel de cuentas (administrador)"; setOnClickListener { startActivity(Intent(this@MainActivity, AdminActivity::class.java)) } }
-        l.addView(btnAdmin)
-        status = TextView(this).apply { textSize = 15f; setPadding(0, 24, 0, 24) }
-        l.addView(status)
-        panel = TextView(this).apply {
-            textSize = 15f; setPadding(32, 24, 32, 24); setBackgroundColor(0xFFF1F8F3.toInt()); setTextColor(0xFF1B3A26.toInt())
+        window.statusBarColor = Ui.FONDO
+        val c = this
+        val l = Ui.pantalla(c)
+
+        l.addView(Ui.texto(c, "💰 GOSH Bolsas", 26f, Ui.TEXTO, true))
+        saludo = Ui.texto(c, "", 14f, Ui.SUAVE)
+        l.addView(saludo)
+        btnAdmin = Ui.boton(c, "👥  Ver todas las cuentas (administrador)", Ui.AZUL, 0xFF06202E.toInt()) {
+            startActivity(Intent(c, AdminActivity::class.java))
         }
-        l.addView(panel)
-        upd = TextView(this).apply { textSize = 14f; setPadding(0, 24, 0, 8) }
-        l.addView(upd)
-        btnUpd = Button(this).apply { text = "Buscar actualización"; setOnClickListener { revisarUpd(true) } }
-        l.addView(btnUpd)
-        l.addView(Button(this).apply {
-            text = "Reiniciar contador de ganancias"
-            setOnLongClickListener { Stats.borrar(this@MainActivity); pintarPanel(); true }
-            setOnClickListener { android.widget.Toast.makeText(this@MainActivity, "Mantén presionado para reiniciar", android.widget.Toast.LENGTH_SHORT).show() }
+        l.addView(btnAdmin)
+
+        estado = Ui.tarjeta(c); l.addView(estado)
+        ganancias = Ui.tarjeta(c); l.addView(ganancias)
+        estimado = Ui.tarjeta(c); l.addView(estimado)
+
+        // Ajustes
+        val aj = Ui.tarjeta(c)
+        aj.addView(Ui.titulo(c, "AJUSTES"))
+        swAuto = sw("Atrapar bolsas automáticamente", Prefs.auto(c)) { Prefs.setAuto(c, it); pintar() }
+        aj.addView(swAuto)
+        aj.addView(sw("Buscar bolsas en la lista EN VIVO", Prefs.saltar(c)) { Prefs.setSaltar(c, it) })
+        aj.addView(sw("Modo diagnóstico (solo si te lo piden)", Prefs.diag(c)) { Prefs.setDiag(c, it) })
+        aj.addView(Ui.boton(c, "🔋  Quitar ahorro de batería") {
+            try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName"))) }
+            catch (_: Throwable) { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
         })
-        l.addView(Button(this).apply {
-            text = "1. Activar servicio de accesibilidad"
-            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        aj.addView(Ui.boton(c, "📤  Enviar diagnóstico") { share() })
+        l.addView(aj)
+
+        // Actualización
+        val ac = Ui.tarjeta(c)
+        ac.addView(Ui.titulo(c, "ACTUALIZACIÓN"))
+        upd = Ui.texto(c, "", 14f, Ui.SUAVE); ac.addView(upd)
+        ac.addView(Ui.boton(c, "🔄  Buscar actualización") { revisarUpd(true) })
+        l.addView(ac)
+
+        // Cuenta
+        val cu = Ui.tarjeta(c)
+        cu.addView(Ui.titulo(c, "MI CUENTA"))
+        cu.addView(Ui.boton(c, "Reiniciar mi contador de ganancias (mantén presionado)") {
+            Toast.makeText(c, "Mantén presionado para reiniciar", Toast.LENGTH_SHORT).show()
+        }.apply { setOnLongClickListener { Stats.borrar(c); pintar(); true } })
+        cu.addView(Ui.boton(c, "Cerrar sesión") {
+            Cuenta.salir(c); startActivity(Intent(c, CuentaActivity::class.java)); finish()
         })
-        l.addView(Button(this).apply {
-            text = "2. Quitar ahorro de batería (evita que se apague)"
-            setOnClickListener {
-                try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName"))) }
-                catch (_: Throwable) { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
-            }
-        })
-        l.addView(sw("Modo diagnóstico (guardar lo que ve)", Prefs.diag(this)) { Prefs.setDiag(this, it) })
-        swAuto = sw("Atrapar bolsas automáticamente", Prefs.auto(this)) { Prefs.setAuto(this, it) }
-        l.addView(swAuto)
-        l.addView(sw("Buscar bolsas en la lista EN VIVO", Prefs.saltar(this)) { Prefs.setSaltar(this, it) })
-        l.addView(Button(this).apply {
-            text = "Compartir diagnóstico y registro"
-            setOnClickListener { share() }
-        })
-        l.addView(Button(this).apply {
-            text = "Cerrar sesión"
-            setOnClickListener { Cuenta.salir(this@MainActivity); startActivity(Intent(this@MainActivity, CuentaActivity::class.java)); finish() }
-        })
-        l.addView(Button(this).apply {
-            text = "Borrar mi cuenta y mis datos del servidor"
-            setOnClickListener { android.widget.Toast.makeText(this@MainActivity, "Mantén presionado para borrar tu cuenta", android.widget.Toast.LENGTH_SHORT).show() }
+        cu.addView(Ui.boton(c, "Borrar mi cuenta y mis datos (mantén presionado)", 0xFF3A1D1D.toInt(), 0xFFFCA5A5.toInt()) {
+            Toast.makeText(c, "Mantén presionado para borrar tu cuenta", Toast.LENGTH_SHORT).show()
+        }.apply {
             setOnLongClickListener {
                 Thread {
-                    val err = try { Cuenta.borrarCuenta(this@MainActivity); null } catch (t: Throwable) { t.message ?: "Sin conexión" }
+                    val err = try { Cuenta.borrarCuenta(c); null } catch (t: Throwable) { t.message ?: "Sin conexión" }
                     runOnUiThread {
-                        if (err == null) { startActivity(Intent(this@MainActivity, CuentaActivity::class.java)); finish() }
-                        else android.widget.Toast.makeText(this@MainActivity, "No se pudo borrar: $err", android.widget.Toast.LENGTH_LONG).show()
+                        if (err == null) { startActivity(Intent(c, CuentaActivity::class.java)); finish() }
+                        else Toast.makeText(c, "No se pudo borrar: $err", Toast.LENGTH_LONG).show()
                     }
                 }.start(); true
             }
         })
-        setContentView(ScrollView(this).apply { addView(l) })
+        l.addView(cu)
+
+        setContentView(ScrollView(c).apply { setBackgroundColor(Ui.FONDO); addView(l) })
     }
 
     override fun onResume() {
         super.onResume()
         if (!Cuenta.activa(this)) { startActivity(Intent(this, CuentaActivity::class.java)); finish(); return }
         Cuenta.enviar(this, versionName() ?: "")
-        val ue = Cuenta.ultimoEnvio(this)
-        cuenta.text = "Cuenta: ${Cuenta.usuario(this)}" + if (ue > 0) " · enviado hace ${(System.currentTimeMillis() - ue) / 60000} min" else ""
-        btnAdmin.visibility = if (Cuenta.esAdmin(this)) android.view.View.VISIBLE else android.view.View.GONE
-        val on = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
-            ?.contains(packageName) == true
-        val n = File(filesDir, "dumps").listFiles()?.size ?: 0
-        status.text = (if (on) "Servicio: ACTIVO" else "Servicio: apagado (actívalo en el botón 1)") +
-            "\nPantallas guardadas: $n" +
-            "\nEn GOSH aparece un botón redondo ON/OFF que puedes arrastrar."
         swAuto.isChecked = Prefs.auto(this)
-        pintarPanel()
+        pintar()
         revisarUpd(false)
     }
 
     private fun versionName() = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Throwable) { "?" }
 
+    private fun servicioActivo() = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+        ?.contains(packageName) == true
+
+    private fun pintar() {
+        val c = this
+        saludo.text = "Hola, ${Cuenta.usuario(c)} · versión ${versionName()}"
+        btnAdmin.visibility = if (Cuenta.esAdmin(c)) View.VISIBLE else View.GONE
+
+        // ----- Estado -----
+        estado.removeAllViews()
+        val on = servicioActivo(); val auto = Prefs.auto(c)
+        val icono: String; val frase: String; val color: Int; val ayuda: String
+        when {
+            !on -> { icono = "⚠️"; frase = "Falta activar la app"; color = Ui.NARANJA; ayuda = "Toca el botón de abajo, busca GOSH Bolsas y actívala." }
+            !auto -> { icono = "⏸️"; frase = "Apagada"; color = Ui.SUAVE; ayuda = "Préndela con el interruptor de Ajustes o con el botón redondo dentro de GOSH." }
+            else -> { icono = "✅"; frase = "Lista para atrapar bolsas"; color = Ui.VERDE; ayuda = "Abre GOSH en la pestaña EN VIVO y déjala trabajando." }
+        }
+        estado.background = Ui.fondoRedondo(Ui.TARJETA, Ui.dp(c, 18).toFloat(), color, c)
+        estado.addView(Ui.texto(c, "$icono  $frase", 20f, color, true))
+        estado.addView(Ui.texto(c, ayuda, 14f, Ui.SUAVE))
+        if (!on) estado.addView(Ui.boton(c, "Activar GOSH Bolsas", Ui.NARANJA, 0xFF2A1200.toInt()) {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        })
+
+        // ----- Ganancias -----
+        val r = Stats.resumen(c)
+        ganancias.removeAllViews()
+        ganancias.addView(Ui.titulo(c, "HOY GANASTE"))
+        ganancias.addView(Ui.texto(c, Ui.cop(r.copHoy), 40f, Ui.VERDE, true))
+        ganancias.addView(Ui.texto(c, "pesos colombianos, aproximado", 13f, Ui.SUAVE))
+        ganancias.addView(Ui.fila(c,
+            Ui.cuadro(c, "🪙", Ui.num(r.monHoy), "monedas", Ui.AMARILLO),
+            Ui.cuadro(c, "💎", Ui.num(r.bcHoy, 3), "BC", Ui.AZUL),
+            Ui.cuadro(c, "🎁", Ui.num(r.capHoy.toDouble()), "bolsas")))
+        ganancias.addView(Ui.espacio(c, 14))
+        ganancias.addView(Ui.titulo(c, "DESDE QUE EMPEZASTE"))
+        ganancias.addView(Ui.texto(c, Ui.cop(r.copTot), 24f, Ui.TEXTO, true))
+        ganancias.addView(Ui.texto(c, "🪙 ${Ui.num(r.monTot)} monedas  ·  💎 ${Ui.num(r.bcTot, 3)} BC  ·  🎁 ${Ui.num(r.capTot.toDouble())} bolsas", 13f, Ui.SUAVE))
+
+        // ----- Estimado -----
+        estimado.removeAllViews()
+        estimado.addView(Ui.titulo(c, "¿CUÁNTO PUEDES GANAR?"))
+        if (r.horasTot >= 0.25 && r.copTot > 0) {
+            val hora = r.copPorHora
+            estimado.addView(Ui.texto(c, "Gana unos ${Ui.cop(hora)} por cada hora que trabaja.", 15f))
+            estimado.addView(Ui.fila(c,
+                Ui.cuadro(c, "🕗", Ui.cop(hora * 8), "al día con 8 h", Ui.VERDE),
+                Ui.cuadro(c, "📅", Ui.cop(hora * 8 * 30), "al mes con 8 h", Ui.VERDE)))
+            estimado.addView(Ui.fila(c,
+                Ui.cuadro(c, "🌙", Ui.cop(hora * 24), "al día con 24 h", Ui.AMARILLO),
+                Ui.cuadro(c, "📆", Ui.cop(hora * 24 * 30), "al mes con 24 h", Ui.AMARILLO)))
+            estimado.addView(Ui.texto(c, "Calculado con ${Ui.num(r.horasTot, 1)} horas de trabajo. Mientras más trabaje, más exacto.", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 10), 0, 0) })
+        } else estimado.addView(Ui.texto(c, "Déjala trabajar al menos 15 minutos y aquí te digo cuánto puedes ganar al día y al mes.", 15f, Ui.SUAVE))
+        estimado.addView(Ui.texto(c, "💡 7.000 monedas = \$2.000 · 1 BC = ${Ui.num(Stats.MONEDAS_POR_BC, 2)} monedas", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
+    }
+
     private fun revisarUpd(manual: Boolean) {
-        upd.text = "Versión instalada: ${versionName()}\nBuscando actualización…"
+        upd.text = "Tienes la versión ${versionName()}. Buscando…"
         Updater.revisar(this) { listo -> runOnUiThread {
             if (isFinishing) return@runOnUiThread
-            upd.text = "Versión instalada: ${versionName()}\n${Updater.ultimoEstado}"
+            upd.text = "Tienes la versión ${versionName()}. ${Updater.ultimoEstado}"
             if (listo) {
                 if (!Updater.puedeInstalar(this)) {
                     upd.append("\nDale permiso a GOSH Bolsas para instalar apps y vuelve aquí.")
@@ -120,32 +169,12 @@ class MainActivity : Activity() {
                 else upd.append("\nToca \"Buscar actualización\" para instalarla.")
             }
         } }
-        if (manual) android.widget.Toast.makeText(this, "Buscando…", android.widget.Toast.LENGTH_SHORT).show()
-    }
-
-    private fun pintarPanel() {
-        val r = Stats.resumen(this)
-        val n = NumberFormat.getIntegerInstance(Locale("es", "CO"))
-        fun cop(v: Double) = "$" + n.format(Math.round(v))
-        val dia = r.copPorHora * 24
-        panel.text = buildString {
-            append("GANANCIAS\n\n")
-            append("Hoy: ${Stats.fmt(r.monHoy)} monedas · ${Stats.fmt(r.bcHoy)} BC (${r.capHoy} bolsas)\n")
-            append("     ≈ ${cop(r.copHoy)} COP en ${"%.1f".format(r.horasHoy)} h activa\n\n")
-            append("Total: ${Stats.fmt(r.monTot)} monedas · ${Stats.fmt(r.bcTot)} BC (${r.capTot} bolsas)\n")
-            append("     ≈ ${cop(r.copTot)} COP en ${"%.1f".format(r.horasTot)} h activa\n\n")
-            if (r.horasTot >= 0.05) {
-                append("Promedio: ${cop(r.copPorHora)} COP por hora activa\n")
-                append("Estimado si trabaja 24 h: ${cop(dia)} al día · ${cop(dia * 30)} al mes\n")
-                append("Estimado si trabaja 8 h: ${cop(r.copPorHora * 8)} al día · ${cop(r.copPorHora * 8 * 30)} al mes\n")
-            } else append("Las estimaciones aparecen cuando la app lleve un rato trabajando.\n")
-            append("\n(7.000 monedas = \$2.000 · 270 BC = \$20.000)")
-        }
     }
 
     private fun sw(t: String, v: Boolean, f: (Boolean) -> Unit) = Switch(this).apply {
-        text = t; isChecked = v; textSize = 16f; setPadding(0, 24, 0, 24)
-        setOnCheckedChangeListener { _, c -> f(c) }
+        text = t; isChecked = v; textSize = 16f; setTextColor(Ui.TEXTO)
+        setPadding(0, Ui.dp(this@MainActivity, 10), 0, Ui.dp(this@MainActivity, 10))
+        setOnCheckedChangeListener { _, ch -> f(ch) }
     }
 
     private fun share() {

@@ -45,6 +45,8 @@ class BolsaService : AccessibilityService() {
     private val btnWords = Regex("(?i)(capturar|atrapar|dibuja|abrir|reclamar|recoger|agarrar|obtener|toca)")
     private var lastResult = ""
     private var ultimaGanancia = ""
+    private val MAX_LIVES = 30
+    private val vistosDesdeRecarga = HashSet<String>()
     private var ultimaGananciaAt = 0L
     private var lastLogTap = 0L
     private var lastDumpKey = ""
@@ -383,7 +385,7 @@ class BolsaService : AccessibilityService() {
     /** Deja todo listo para empezar de cero (al encender desde el botón flotante). */
     private fun reiniciar() {
         accion = Accion.NADA; claveAntes = ""; pasosSubiendo = 0; shotBusy = false; finIntentos = 0
-        capturarDesde = 0L; lastResult = ""; lastLiveKey = ""; intentosEntrar.clear(); deslizadas = 0; ultimoTick = 0L
+        capturarDesde = 0L; lastResult = ""; lastLiveKey = ""; intentosEntrar.clear(); deslizadas = 0; ultimoTick = 0L; vistosDesdeRecarga.clear()
     }
 
     // ===== 3) Lista "EN VIVO" =====
@@ -496,7 +498,7 @@ class BolsaService : AccessibilityService() {
         // Si la lista ya no puede bajar más (y no está cargando más lives), llegamos al final.
         // Sin datos de la lista usamos la comparación de antes, pero exigiendo 3 intentos seguidos.
         val clave = cards.joinToString("|") { "${it.nombre}@${it.r.top}" }
-        val siguiente: Accion = if (conAcciones) {
+        var siguiente: Accion = if (conAcciones) {
             when (accion) {
                 Accion.SUBIR -> if (puedeSubir && pasosSubiendo < 30) Accion.SUBIR else Accion.RECARGAR
                 else -> if (puedeBajar) Accion.BAJAR
@@ -511,6 +513,12 @@ class BolsaService : AccessibilityService() {
                     if (finIntentos >= 3) Accion.SUBIR else Accion.BAJAR
                 }
             }
+        }
+        // Solo se revisan los primeros 30 lives de arriba: si ya se vieron 30 sin bolsa, subir y recargar.
+        cards.forEach { vistosDesdeRecarga.add(it.nombre) }
+        if (siguiente == Accion.BAJAR && vistosDesdeRecarga.size >= MAX_LIVES) {
+            log("Revisados ${vistosDesdeRecarga.size} lives de arriba sin bolsa, subiendo a recargar")
+            siguiente = Accion.SUBIR
         }
         if (siguiente != Accion.ESPERAR && siguiente != Accion.SUBIR) finIntentos = if (siguiente == Accion.BAJAR && conAcciones) 0 else finIntentos
         if (siguiente == Accion.SUBIR && accion != Accion.SUBIR) { log("Final de la lista, subiendo para recargar"); finIntentos = 0 }
@@ -528,7 +536,7 @@ class BolsaService : AccessibilityService() {
                 if (!(conAcciones && lista!!.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)))
                     gesture(Path().apply { moveTo(cx, h * 0.25f); lineTo(cx, h * 0.9f) }, 110)
             }
-            Accion.RECARGAR -> { pasosSubiendo = 0; gesture(Path().apply { moveTo(cx, h * 0.22f); lineTo(cx, h * 0.8f) }, 500) }
+            Accion.RECARGAR -> { pasosSubiendo = 0; vistosDesdeRecarga.clear(); gesture(Path().apply { moveTo(cx, h * 0.22f); lineTo(cx, h * 0.8f) }, 500) }
             else -> {}
         }
         requestScan(when (siguiente) { Accion.BAJAR -> 670L; Accion.SUBIR -> 370L; Accion.ESPERAR -> 1020L; else -> 2520L })
