@@ -16,6 +16,13 @@ class AdminActivity : Activity() {
     private lateinit var scroll: ScrollView
     private val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
 
+    // Se refresca solo cada 30 s mientras se ve la lista de cuentas.
+    private val h = android.os.Handler(android.os.Looper.getMainLooper())
+    private var enLista = true
+    private val refresco = object : Runnable { override fun run() { if (enLista) cargar(silencioso = true); h.postDelayed(this, 30_000) } }
+    override fun onResume() { super.onResume(); h.postDelayed(refresco, 30_000) }
+    override fun onPause() { h.removeCallbacks(refresco); super.onPause() }
+
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         window.statusBarColor = Ui.FONDO
@@ -27,6 +34,19 @@ class AdminActivity : Activity() {
 
     private fun pesos(o: JSONObject, cuando: String) =
         o.optDouble("mon_$cuando", 0.0) * Stats.COP_POR_MONEDA + o.optDouble("bc_$cuando", 0.0) * Stats.COP_POR_BC
+
+    private fun pesos3h(o: JSONObject) = o.optDouble("mon_3h", 0.0) * Stats.COP_POR_MONEDA + o.optDouble("bc_3h", 0.0) * Stats.COP_POR_BC
+
+    /** Pesos por hora que gana una cuenta mientras trabaja (últimas 3 h; si no, lo de hoy; si no, todo). */
+    private fun porHora(o: JSONObject): Double {
+        val h3 = o.optDouble("h_3h", 0.0); val hh = o.optDouble("h_hoy", 0.0); val ht = o.optDouble("h_tot", 0.0)
+        return when {
+            h3 >= 0.5 -> pesos3h(o) / h3
+            hh >= 0.5 -> pesos(o, "hoy") / hh
+            ht >= 0.5 -> pesos(o, "tot") / ht
+            else -> 0.0
+        }
+    }
 
     /** Minutos desde la última conexión (o -1 si nunca). */
     private fun minutos(s: String?): Long = try {
@@ -43,16 +63,17 @@ class AdminActivity : Activity() {
         lista.addView(Ui.texto(this, titulo, 26f, Ui.TEXTO, true))
     }
 
-    private fun cargar() {
-        encabezado("👥 Cuentas")
-        lista.addView(Ui.texto(this, "Cargando…", 15f, Ui.SUAVE))
+    private fun cargar(silencioso: Boolean = false) {
+        enLista = true
+        if (!silencioso) { encabezado("👥 Cuentas"); lista.addView(Ui.texto(this, "Cargando…", 15f, Ui.SUAVE)) }
         Thread {
             val r = try { Result.success(Cuenta.adminResumen(this)) } catch (t: Throwable) { Result.failure(t) }
-            runOnUiThread { mostrar(r) }
+            runOnUiThread { if (enLista && !isFinishing) mostrar(r, silencioso) }
         }.start()
     }
 
-    private fun mostrar(r: Result<org.json.JSONArray>) {
+    private fun mostrar(r: Result<org.json.JSONArray>, silencioso: Boolean = false) {
+        val y = scroll.scrollY
         val c = this
         encabezado("👥 Cuentas")
         lista.addView(Ui.boton(c, "🔄  Actualizar") { cargar() })
@@ -74,6 +95,31 @@ class AdminActivity : Activity() {
         res.addView(Ui.texto(c, "Desde el inicio: ${Ui.cop(cuentas.sumOf { pesos(it, "tot") })}", 15f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 10), 0, 0) })
         lista.addView(res)
 
+        // Estimación entre todas las cuentas
+        val trabajando = cuentas.filter { minutos(it.optString("ultima_vez")) in 0L..10L }
+        val ritmoAhora = trabajando.sumOf { porHora(it) }
+        val ritmoTodas = cuentas.sumOf { porHora(it) }
+        val est = Ui.tarjeta(c, borde = Ui.AMARILLO)
+        est.addView(Ui.titulo(c, "📈 ¿CUÁNTO SE PUEDE GANAR?"))
+        if (ritmoTodas <= 0.0) {
+            est.addView(Ui.texto(c, "Cuando las cuentas lleven un rato trabajando, aquí sale cuánto ganan al día, al mes y al año.", 15f, Ui.SUAVE))
+        } else {
+            est.addView(Ui.texto(c, "Ahora mismo ${trabajando.size} ${if (trabajando.size == 1) "cuenta está" else "cuentas están"} trabajando y entre todas ganan", 15f))
+            est.addView(Ui.texto(c, "${Ui.cop(ritmoAhora)} por hora", 30f, Ui.AMARILLO, true))
+            est.addView(Ui.texto(c, "Si siguen así todo el día:", 14f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
+            est.addView(Ui.renglon(c, "☀️", "Al día", Ui.cop(ritmoAhora * 24), Ui.VERDE))
+            est.addView(Ui.renglon(c, "📅", "Al mes", Ui.cop(ritmoAhora * 24 * 30), Ui.VERDE))
+            est.addView(Ui.renglon(c, "🏆", "Al año", Ui.cop(ritmoAhora * 24 * 365), Ui.VERDE))
+            if (cuentas.size > trabajando.size) {
+                est.addView(Ui.texto(c, "Si las ${cuentas.size} cuentas trabajaran 24 horas:", 14f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 12), 0, 0) })
+                est.addView(Ui.renglon(c, "☀️", "Al día", Ui.cop(ritmoTodas * 24)))
+                est.addView(Ui.renglon(c, "📅", "Al mes", Ui.cop(ritmoTodas * 24 * 30)))
+                est.addView(Ui.renglon(c, "🏆", "Al año", Ui.cop(ritmoTodas * 24 * 365)))
+            }
+            est.addView(Ui.texto(c, "Se calcula con lo que cada cuenta ganó en sus últimas horas de trabajo. Es un aproximado.", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 10), 0, 0) })
+        }
+        lista.addView(est)
+
         lista.addView(Ui.texto(c, "Toca una cuenta para ver lo que ha hecho.", 13f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 14), 0, 0) })
         for (o in cuentas) {
             val m = minutos(o.optString("ultima_vez"))
@@ -85,17 +131,21 @@ class AdminActivity : Activity() {
             cab.addView(Ui.texto(c, hace(m), 13f, color))
             t.addView(cab)
             t.addView(Ui.texto(c, "Hoy: ${Ui.cop(pesos(o, "hoy"))}", 24f, Ui.VERDE, true).apply { setPadding(0, Ui.dp(c, 6), 0, 0) })
+            val ph = porHora(o)
+            if (ph > 0) t.addView(Ui.texto(c, "⚡ gana unos ${Ui.cop(ph)} por hora trabajando", 13f, Ui.AMARILLO))
             t.addView(Ui.texto(c, "🪙 ${Ui.num(o.optDouble("mon_hoy", 0.0))} monedas  ·  💎 ${Ui.num(o.optDouble("bc_hoy", 0.0), 3)} BC  ·  🎁 ${o.optLong("cap_hoy")} bolsas", 14f))
             t.addView(Ui.texto(c, "Total: ${Ui.cop(pesos(o, "tot"))} (${o.optLong("cap_tot")} bolsas)", 13f, Ui.SUAVE))
             t.addView(Ui.texto(c, "📱 ${o.optString("dispositivo", "")} · v${o.optString("version", "?")}", 12f, Ui.SUAVE))
             t.setOnClickListener { verEventos(o.optString("usuario")) }
             lista.addView(t)
         }
-        scroll.scrollTo(0, 0)
+        lista.addView(Ui.texto(c, "Se actualiza solo cada 30 segundos.", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 12), 0, 0) })
+        scroll.post { scroll.scrollTo(0, if (silencioso) y else 0) }
     }
 
     private fun verEventos(u: String) {
         val c = this
+        enLista = false
         encabezado("📋 $u")
         lista.addView(Ui.texto(c, "Cargando…", 15f, Ui.SUAVE))
         Thread {

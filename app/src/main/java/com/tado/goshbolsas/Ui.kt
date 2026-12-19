@@ -60,14 +60,24 @@ object Ui {
     fun titulo(c: Context, s: String) = texto(c, s, 13f, SUAVE, true).apply { letterSpacing = 0.08f }
 
     /** Cuadro pequeño con un ícono, un número grande y una explicación. */
-    fun cuadro(c: Context, icono: String, valor: String, detalle: String, color: Int = TEXTO) = LinearLayout(c).apply {
+    fun cuadro(c: Context, icono: String, valor: String, detalle: String, color: Int = TEXTO, tam: Float = 19f) = LinearLayout(c).apply {
         orientation = LinearLayout.VERTICAL
         background = fondoRedondo(0xFF252C35.toInt(), dp(c, 14).toFloat())
         setPadding(dp(c, 12), dp(c, 10), dp(c, 12), dp(c, 10))
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(c, 4); marginEnd = dp(c, 4) }
         addView(texto(c, icono, 20f))
-        addView(texto(c, valor, 19f, color, true))
+        addView(texto(c, valor, tam, color, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
         addView(texto(c, detalle, 12f, SUAVE))
+    }
+
+    /** Renglón ancho: ícono y etiqueta a la izquierda, valor grande a la derecha. */
+    fun renglon(c: Context, icono: String, etiqueta: String, valor: String, color: Int = TEXTO) = LinearLayout(c).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        background = fondoRedondo(0xFF252C35.toInt(), dp(c, 14).toFloat())
+        setPadding(dp(c, 14), dp(c, 10), dp(c, 14), dp(c, 10))
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(c, 8) }
+        addView(texto(c, "$icono  $etiqueta", 15f, SUAVE).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
+        addView(texto(c, valor, 20f, color, true))
     }
 
     fun fila(c: Context, vararg vistas: View) = LinearLayout(c).apply {

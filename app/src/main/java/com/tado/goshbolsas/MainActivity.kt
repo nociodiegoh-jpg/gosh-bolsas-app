@@ -90,8 +90,14 @@ class MainActivity : Activity() {
         setContentView(ScrollView(c).apply { setBackgroundColor(Ui.FONDO); addView(l) })
     }
 
+    // Las ganancias se repintan solas cada 10 s mientras la pantalla está abierta.
+    private val h = android.os.Handler(android.os.Looper.getMainLooper())
+    private val repintar = object : Runnable { override fun run() { try { pintar() } catch (_: Throwable) {}; h.postDelayed(this, 10_000) } }
+    override fun onPause() { h.removeCallbacks(repintar); super.onPause() }
+
     override fun onResume() {
         super.onResume()
+        h.removeCallbacks(repintar); h.postDelayed(repintar, 10_000)
         if (!Cuenta.activa(this)) { startActivity(Intent(this, CuentaActivity::class.java)); finish(); return }
         Cuenta.enviar(this, versionName() ?: "")
         swAuto.isChecked = Prefs.auto(this)
@@ -154,12 +160,11 @@ class MainActivity : Activity() {
         if (r.horasTot >= 0.25 && r.copTot > 0) {
             val hora = r.copPorHora
             estimado.addView(Ui.texto(c, "Gana unos ${Ui.cop(hora)} por cada hora que trabaja.", 15f))
-            estimado.addView(Ui.fila(c,
-                Ui.cuadro(c, "🕗", Ui.cop(hora * 8), "al día con 8 h", Ui.VERDE),
-                Ui.cuadro(c, "📅", Ui.cop(hora * 8 * 30), "al mes con 8 h", Ui.VERDE)))
-            estimado.addView(Ui.fila(c,
-                Ui.cuadro(c, "🌙", Ui.cop(hora * 24), "al día con 24 h", Ui.AMARILLO),
-                Ui.cuadro(c, "📆", Ui.cop(hora * 24 * 30), "al mes con 24 h", Ui.AMARILLO)))
+            estimado.addView(Ui.texto(c, "Si trabaja todo el día (24 h):", 14f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
+            estimado.addView(Ui.renglon(c, "☀️", "Al día", Ui.cop(hora * 24), Ui.VERDE))
+            estimado.addView(Ui.renglon(c, "📅", "Al mes", Ui.cop(hora * 24 * 30), Ui.VERDE))
+            estimado.addView(Ui.renglon(c, "🏆", "Al año", Ui.cop(hora * 24 * 365), Ui.VERDE))
+            estimado.addView(Ui.texto(c, "Si trabaja 8 horas al día: ${Ui.cop(hora * 8)} al día · ${Ui.cop(hora * 8 * 30)} al mes", 13f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
             estimado.addView(Ui.texto(c, "Calculado con ${Ui.num(r.horasTot, 1)} horas de trabajo. Mientras más trabaje, más exacto.", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 10), 0, 0) })
         } else estimado.addView(Ui.texto(c, "Déjala trabajar al menos 15 minutos y aquí te digo cuánto puedes ganar al día y al mes.", 15f, Ui.SUAVE))
         estimado.addView(Ui.texto(c, "💡 7.000 monedas = \$2.000 · 1 BC = ${Ui.num(Stats.MONEDAS_POR_BC, 2)} monedas", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
