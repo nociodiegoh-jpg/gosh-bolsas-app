@@ -13,6 +13,7 @@
         </activity>
         <activity android:name=".CuentaActivity" android:exported="false" />
         <activity android:name=".AdminActivity" android:exported="false" />
+        <receiver android:name=".InstalarReceiver" android:exported="false" />
         <service android:name=".BolsaService" android:exported="true"
             android:label="@string/app_name"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">

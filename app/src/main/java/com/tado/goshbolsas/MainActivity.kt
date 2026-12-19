@@ -47,6 +47,7 @@ class MainActivity : Activity() {
         swAuto = sw("Atrapar bolsas automáticamente", Prefs.auto(c)) { Prefs.setAuto(c, it); pintar() }
         aj.addView(swAuto)
         aj.addView(sw("Buscar bolsas en la lista EN VIVO", Prefs.saltar(c)) { Prefs.setSaltar(c, it) })
+        aj.addView(sw("Actualizarse sola (sin preguntar)", Prefs.autoUpdate(c)) { Prefs.setAutoUpdate(c, it) })
         aj.addView(sw("Modo diagnóstico (solo si te lo piden)", Prefs.diag(c)) { Prefs.setDiag(c, it) })
         aj.addView(Ui.boton(c, "🔋  Quitar ahorro de batería") {
             try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName"))) }
@@ -165,7 +166,9 @@ class MainActivity : Activity() {
                 if (!Updater.puedeInstalar(this)) {
                     upd.append("\nDale permiso a GOSH Bolsas para instalar apps y vuelve aquí.")
                     Updater.pedirPermiso(this)
-                } else if (manual || System.currentTimeMillis() - Updater.ultimoAviso > 10 * 60_000) Updater.instalar(this)
+                } else if (manual || System.currentTimeMillis() - Updater.ultimoAviso > 10 * 60_000) {
+                    if (!(Prefs.autoUpdate(this) && Updater.instalarSolo(this))) Updater.instalar(this)
+                }
                 else upd.append("\nToca \"Buscar actualización\" para instalarla.")
             }
         } }

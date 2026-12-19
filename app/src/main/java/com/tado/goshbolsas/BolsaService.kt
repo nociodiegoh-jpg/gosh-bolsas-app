@@ -78,22 +78,52 @@ class BolsaService : AccessibilityService() {
     private val updRunnable = object : Runnable {
         override fun run() {
             try { Updater.revisar(this@BolsaService) { listo -> if (listo) h.post { intentarInstalar() } } } catch (_: Throwable) {}
-            h.postDelayed(this, 20 * 60_000L)
+            h.postDelayed(this, 10 * 60_000L)
         }
     }
     private val instalarRunnable = Runnable { intentarInstalar() }
+    private var lastPopupAt = 0L
     private fun intentarInstalar() {
         try {
-            if (!Updater.pendiente(this)) return
-            val ocupado = Prefs.auto(this) && System.currentTimeMillis() - lastGoshEvent < 15_000
-            if (ocupado) { h.removeCallbacks(instalarRunnable); h.postDelayed(instalarRunnable, 60_000); return }
+            if (!Updater.pendiente(this) || Updater.instalando()) return
+            val ahora = System.currentTimeMillis()
             if (!Updater.puedeInstalar(this)) {
-                if (System.currentTimeMillis() - updAvisado > 3_600_000) { updAvisado = System.currentTimeMillis(); log("Hay actualización pero falta permiso de instalar apps (ábrelo desde GOSH Bolsas)") }
+                if (ahora - updAvisado > 3_600_000) { updAvisado = ahora; log("Hay actualización pero falta permiso de instalar apps (ábrelo desde GOSH Bolsas)") }
                 return
             }
+            if (Prefs.autoUpdate(this)) {
+                // Actualizar solo: se espera a que no haya una bolsa abierta (para no perderla) y se instala.
+                if (ahora - lastPopupAt < 8_000) { h.removeCallbacks(instalarRunnable); h.postDelayed(instalarRunnable, 5_000); return }
+                log("Instalando la versión nueva sola")
+                if (Updater.instalarSolo(this)) return
+            }
+            val ocupado = Prefs.auto(this) && ahora - lastGoshEvent < 15_000
+            if (ocupado) { h.removeCallbacks(instalarRunnable); h.postDelayed(instalarRunnable, 60_000); return }
             log("Abriendo instalador de la versión nueva")
             Updater.instalar(this)
         } catch (t: Throwable) { log("ERROR actualizador: $t") }
+    }
+
+    // Cuando Android muestra su ventana de instalación de NUESTRA actualización, se toca el botón solo.
+    private val instaladores = setOf("com.android.packageinstaller", "com.google.android.packageinstaller",
+        "com.miui.packageinstaller", "com.samsung.android.packageinstaller", "com.oplus.appdetail", "com.coloros.safecenter",
+        "com.vivo.secime.service", "com.android.permissioncontroller")
+    private val botonesInstalar = Regex("(?i)^(instalar|actualizar|install|update|continuar|continue|listo|hecho|done|ok|aceptar)$")
+    private var ultimoToqueInstalador = 0L
+    private fun tocarInstalador() {
+        val ahora = System.currentTimeMillis()
+        if (ahora - ultimoToqueInstalador < 700) return
+        val root = rootInActiveWindow ?: return
+        val nodos = ArrayList<AccessibilityNodeInfo>(128); flatten(root, nodos)
+        // Solo si la ventana habla de GOSH Bolsas (nuestra app), nunca de otra.
+        if (nodos.none { txt(it).contains("GOSH Bolsas") }) return
+        val b = nodos.firstOrNull { botonesInstalar.matches(txt(it)) && it.isEnabled } ?: return
+        ultimoToqueInstalador = ahora
+        var n: AccessibilityNodeInfo? = b
+        while (n != null && !n.isClickable) n = n.parent
+        val ok = n?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        if (!ok) { val r = Rect(); b.getBoundsInScreen(r); gesture(Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }, 50) }
+        log("Instalador: toqué '${txt(b)}'")
     }
 
     override fun onDestroy() { log("Servicio detenido por Android"); h.removeCallbacks(updRunnable); h.removeCallbacks(instalarRunnable); h.removeCallbacks(envioRunnable); hideOverlay(); super.onDestroy() }
@@ -165,6 +195,7 @@ class BolsaService : AccessibilityService() {
                     else -> hideOverlay()
                 }
             }
+            if ((pkg in instaladores || pkg.contains("packageinstaller")) && Updater.instalando()) { tocarInstalador(); return }
             if (pkg != GOSH) return
             lastGoshEvent = System.currentTimeMillis()
             if (overlay == null) showOverlay()
@@ -204,6 +235,7 @@ class BolsaService : AccessibilityService() {
 
         // ===== 1) Popup de la bolsa (GOSH es Flutter: el texto viene en desc) =====
         val isPopup = all.contains("de la suerte") || all.contains("Lucky Drop")
+        if (isPopup) lastPopupAt = System.currentTimeMillis()
         val resultado = all.contains("reclamado") || all.contains("próxima vez") || all.contains("Felicidades") ||
                 all.contains("Has obtenido") || all.contains("Obtuviste")
         if (!isPopup || resultado) capturarDesde = 0L

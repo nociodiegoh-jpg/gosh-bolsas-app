@@ -8,6 +8,8 @@ object Prefs {
     fun setAuto(c: Context, v: Boolean) = c.getSharedPreferences(NAME, 0).edit().putBoolean("auto", v).apply()
     fun saltar(c: Context) = c.getSharedPreferences(NAME, 0).getBoolean("saltar", false)
     fun setSaltar(c: Context, v: Boolean) = c.getSharedPreferences(NAME, 0).edit().putBoolean("saltar", v).apply()
+    fun autoUpdate(c: Context) = c.getSharedPreferences(NAME, 0).getBoolean("auto_update", true)
+    fun setAutoUpdate(c: Context, v: Boolean) = c.getSharedPreferences(NAME, 0).edit().putBoolean("auto_update", v).apply()
     fun diag(c: Context) = c.getSharedPreferences(NAME, 0).getBoolean("diag", true)
     fun setDiag(c: Context, v: Boolean) = c.getSharedPreferences(NAME, 0).edit().putBoolean("diag", v).apply()
 }

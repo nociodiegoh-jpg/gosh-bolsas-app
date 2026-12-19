@@ -85,6 +85,35 @@ object Updater {
             android.net.Uri.parse("package:${c.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
+    /** Momento en que se pidió instalar sin preguntar (el servicio toca "Instalar" solo durante 3 minutos). */
+    @Volatile var instalandoDesde = 0L
+    fun instalando() = System.currentTimeMillis() - instalandoDesde < 180_000
+
+    /**
+     * Instala con PackageInstaller. En Android 12+ y cuando esta app ya se instaló a sí misma antes,
+     * no pide nada. Si Android pide confirmar, se abre su ventana y el servicio toca "Instalar".
+     */
+    fun instalarSolo(c: Context): Boolean {
+        if (!pendiente(c) || !puedeInstalar(c)) return false
+        return try {
+            val pi = c.packageManager.packageInstaller
+            val params = android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+                setAppPackageName(c.packageName)
+                if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(android.content.pm.PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            }
+            val id = pi.createSession(params)
+            pi.openSession(id).use { s ->
+                val f = apk(c)
+                s.openWrite("GoshBolsas.apk", 0, f.length()).use { o -> f.inputStream().use { it.copyTo(o) }; s.fsync(o) }
+                val flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) android.app.PendingIntent.FLAG_MUTABLE else 0)
+                val pend = android.app.PendingIntent.getBroadcast(c, id, Intent(c, InstalarReceiver::class.java), flags)
+                instalandoDesde = System.currentTimeMillis(); ultimoAviso = instalandoDesde
+                s.commit(pend.intentSender)
+            }
+            true
+        } catch (t: Throwable) { ultimoEstado = "No pude instalar solo ($t)"; false }
+    }
+
     /** Abre el instalador de Android con el APK descargado. Devuelve false si falta permiso o archivo. */
     fun instalar(c: Context): Boolean {
         if (!pendiente(c) || !puedeInstalar(c)) return false
