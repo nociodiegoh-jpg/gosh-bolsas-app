@@ -247,7 +247,7 @@ class BolsaService : AccessibilityService() {
         if (isPopup) lastPopupAt = System.currentTimeMillis()
         val resultado = all.contains("reclamado") || all.contains("próxima vez") || all.contains("Felicidades") ||
                 all.contains("Has obtenido") || all.contains("Obtuviste")
-        if (!isPopup || resultado) capturarDesde = 0L
+        if (!isPopup || resultado) { capturarDesde = 0L; pararRafaga() }
         if (resultado) {
             if (all != lastResult) {
                 lastResult = all; resultadoAt = now
@@ -313,7 +313,8 @@ class BolsaService : AccessibilityService() {
             }
             requestScan(600); return
         }
-        if (all.contains("Recogiendo")) { ultimaBolsa = now; requestScan(100); return }   // ya se tocó, esperando respuesta
+        if (all.contains("Recogiendo")) { pararRafaga(); ultimaBolsa = now; requestScan(100); return }
+        if (!isPopup) { ultSecs = null; ceroAt = 0L }
         if (isPopup) {
             ultimaBolsa = now; aperturasSinPopup = 0; intentoDeslizarPara = ""
             val btn = nodes.filter { n -> val t = txt(n); n.className?.endsWith("Button") == true &&
@@ -321,6 +322,13 @@ class BolsaService : AccessibilityService() {
                 .minByOrNull { val r = Rect(); it.getBoundsInScreen(r); r.width() * r.height() }
             if (btn != null) {
                 val secs = parseSecs(txt(btn))
+                val rb = Rect(); btn.getBoundsInScreen(rb); btnX = rb.exactCenterX(); btnY = rb.exactCenterY()
+                if (secs != null) {
+                    // Momento exacto en que el contador cambia de número = ese número de segundos para llegar a 0.
+                    if (secs != ultSecs) { ceroAt = now + secs * 1000L; ultSecs = secs }
+                    // Ráfaga de toques en el botón desde 1,2 s antes de llegar a 0 (sin esperar a leer la pantalla).
+                    if (ceroAt - now < 1200 && !rafaga) iniciarRafaga()
+                } else if (!rafaga) iniciarRafaga()
                 when {
                     secs == null -> {                       // "Capturar": tocar YA
                         if (capturarDesde == 0L) capturarDesde = now
@@ -393,8 +401,16 @@ class BolsaService : AccessibilityService() {
         // Sin bolsa visible: los regalos tardan 4-5 s en cargar. Seguimos revisando cada 200 ms y
         // solo salimos cuando pasan 5 s seguidos sin ver ninguna bolsa (puede haber 2, 3, 4… en un live).
         val desde = maxOf(liveSince, ultimaBolsa)
-        if (Prefs.saltar(this) && now - desde > 5000 && now - lastSwipe > 1500) {
+        // Si entramos porque la tarjeta decía "Recompensas", hay bolsa: se espera más (hasta 12 s) antes de rendirse.
+        val espera = if (ultimaBolsa == 0L && entroConEtiqueta) 12000 else 6000
+        if (Prefs.saltar(this) && now - desde > espera && now - lastSwipe > 1500) {
             lastSwipe = now
+            if (ultimaBolsa == 0L && entroConEtiqueta) {
+                // Para revisar a distancia: qué había arriba a la izquierda cuando no encontramos el ícono.
+                val arriba = nodes.filter { val r = Rect(); it.getBoundsInScreen(r); r.top < screen.height() * 0.4 && r.left < screen.width() * 0.4 && txt(it).isNotEmpty() }
+                    .take(12).joinToString(" | ") { val r = Rect(); it.getBoundsInScreen(r); "${txt(it).replace("\n", "/").take(25)}${if (it.isClickable) "*" else ""}@${r.left},${r.top},${r.width()}" }
+                log("SIN ICONO en '$live': $arriba")
+            }
             marcarVisitado(live, now)
             performGlobalAction(GLOBAL_ACTION_BACK)
             volviALista()
@@ -402,6 +418,28 @@ class BolsaService : AccessibilityService() {
         }
         requestScan(200)
     }
+
+    // ---------- Ráfaga de toques en "Capturar" ----------
+    private var btnX = 0f; private var btnY = 0f
+    private var ultSecs: Int? = null
+    private var ceroAt = 0L
+    private var rafaga = false
+    private var rafagaHasta = 0L
+    private val rafagaRunnable = object : Runnable {
+        override fun run() {
+            if (!rafaga) return
+            val now = SystemClock.uptimeMillis()
+            if (now > rafagaHasta || btnX <= 0f) { pararRafaga(); return }
+            try { gesture(Path().apply { moveTo(btnX, btnY) }, 1) } catch (_: Throwable) {}
+            tocoCapturar = true
+            h.postDelayed(this, 35)
+        }
+    }
+    private fun iniciarRafaga() {
+        rafaga = true; rafagaHasta = SystemClock.uptimeMillis() + 4500
+        h.removeCallbacks(rafagaRunnable); h.post(rafagaRunnable)
+    }
+    private fun pararRafaga() { if (rafaga) { rafaga = false; h.removeCallbacks(rafagaRunnable) } }
 
     private fun volviALista() { accion = Accion.NADA; claveAntes = ""; lastLiveKey = ""; deslizadas = 0 }
 
@@ -441,6 +479,7 @@ class BolsaService : AccessibilityService() {
     private var claveAntes = ""
     private var pasosSubiendo = 0
     private var entrandoA = ""
+    private var entroConEtiqueta = false
     private val intentosEntrar = HashMap<String, Int>()
     private var ultimaBolsa = 0L
     private var sinCapturaSeguidos = 0
@@ -521,7 +560,7 @@ class BolsaService : AccessibilityService() {
             // Toque real en la tarjeta (las de GOSH no siempre aceptan el clic de accesibilidad).
             val y = minOf(objetivo.r.top + objetivo.r.height() * 0.35f, navTop - 30f)
             gesture(Path().apply { moveTo(objetivo.r.exactCenterX(), y) }, 50)
-            accion = Accion.ENTRAR; accionAt = now; entrandoA = objetivo.nombre
+            accion = Accion.ENTRAR; accionAt = now; entrandoA = objetivo.nombre; entroConEtiqueta = objetivo.etiqueta
             pasosSubiendo = 0
             log("Bolsa en '${objetivo.nombre}' (${if (objetivo.etiqueta) "Recompensas" else "color"}), entrando")
             requestScan(2520L)
