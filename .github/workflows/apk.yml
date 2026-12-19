@@ -1,0 +1,44 @@
+name: APK
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+  actions: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.7" }
+      - name: Llave de firma (secreto KEYSTORE_B64)
+        env: { KEYSTORE_B64: "${{ secrets.KEYSTORE_B64 }}" }
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "Falta el secreto KEYSTORE_B64"; exit 1; fi
+          echo "$KEYSTORE_B64" | tr -d ' \r\n' | base64 -d > "$RUNNER_TEMP/gosh.jks"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/gosh.jks" >> "$GITHUB_ENV"
+      - run: gradle assembleRelease
+      - run: cp app/build/outputs/apk/release/app-release.apk GoshBolsas.apk && $ANDROID_HOME/build-tools/34.0.0/apksigner verify --print-certs GoshBolsas.apk | tee certs.txt | head -3
+      - name: Comprobar que la firma es la de siempre
+        run: |
+          grep -qi "SHA-256 digest: 00097eac4940ff146e47bc19d895b9cbe3e3c1ea071588615b9c674283d66949" certs.txt || { echo "La firma no coincide"; exit 1; }
+      - name: version.json
+        run: |
+          code=$(grep -oP 'versionCode = \K[0-9]+' app/build.gradle.kts); name=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          echo "{\"code\":$code,\"name\":\"$name\"}" > version.json; cat version.json
+      - name: Publicar en Releases
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          if gh release view ultima >/dev/null 2>&1; then
+            gh release upload ultima GoshBolsas.apk version.json --clobber
+            gh release edit ultima --notes "APK firmado, compilado de ${{ github.sha }}"
+          else
+            gh release create ultima GoshBolsas.apk version.json --title "GOSH Bolsas (última versión)" --notes "APK firmado, compilado de ${{ github.sha }}"
+          fi
+      - name: Borrar ejecuciones viejas
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          for id in $(gh api "repos/${{ github.repository }}/actions/runs?per_page=100" --jq '.workflow_runs[].id'); do
+            [ "$id" = "${{ github.run_id }}" ] || gh api -X DELETE "repos/${{ github.repository }}/actions/runs/$id" || true
+          done

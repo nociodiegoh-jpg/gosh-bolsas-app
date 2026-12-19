@@ -1,0 +1,13 @@
+package com.tado.goshbolsas
+
+import android.content.Context
+
+object Prefs {
+    private const val NAME = "gosh_bolsas"
+    fun auto(c: Context) = c.getSharedPreferences(NAME, 0).getBoolean("auto", false)
+    fun setAuto(c: Context, v: Boolean) = c.getSharedPreferences(NAME, 0).edit().putBoolean("auto", v).apply()
+    fun saltar(c: Context) = c.getSharedPreferences(NAME, 0).getBoolean("saltar", false)
+    fun setSaltar(c: Context, v: Boolean) = c.getSharedPreferences(NAME, 0).edit().putBoolean("saltar", v).apply()
+    fun diag(c: Context) = c.getSharedPreferences(NAME, 0).getBoolean("diag", true)
+    fun setDiag(c: Context, v: Boolean) = c.getSharedPreferences(NAME, 0).edit().putBoolean("diag", v).apply()
+}

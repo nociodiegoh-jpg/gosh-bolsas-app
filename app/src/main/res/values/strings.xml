@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">GOSH Bolsas</string>
+    <string name="service_desc">Lee la pantalla de GOSH para detectar Lucky Drops, esperar el contador y tocar el botón.</string>
+</resources>
