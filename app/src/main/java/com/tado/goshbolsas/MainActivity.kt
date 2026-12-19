@@ -130,9 +130,9 @@ class MainActivity : Activity() {
         val dia = r.copPorHora * 24
         panel.text = buildString {
             append("GANANCIAS\n\n")
-            append("Hoy: ${n.format(r.monHoy)} monedas · ${n.format(r.bcHoy)} BC (${r.capHoy} bolsas)\n")
+            append("Hoy: ${Stats.fmt(r.monHoy)} monedas · ${Stats.fmt(r.bcHoy)} BC (${r.capHoy} bolsas)\n")
             append("     ≈ ${cop(r.copHoy)} COP en ${"%.1f".format(r.horasHoy)} h activa\n\n")
-            append("Total: ${n.format(r.monTot)} monedas · ${n.format(r.bcTot)} BC (${r.capTot} bolsas)\n")
+            append("Total: ${Stats.fmt(r.monTot)} monedas · ${Stats.fmt(r.bcTot)} BC (${r.capTot} bolsas)\n")
             append("     ≈ ${cop(r.copTot)} COP en ${"%.1f".format(r.horasTot)} h activa\n\n")
             if (r.horasTot >= 0.05) {
                 append("Promedio: ${cop(r.copPorHora)} COP por hora activa\n")

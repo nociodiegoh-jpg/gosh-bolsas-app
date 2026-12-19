@@ -76,7 +76,7 @@ object Cuenta {
     private fun cola(c: Context) = File(c.filesDir, "cola_envio.jsonl")
     private val lock = Any()
 
-    fun encolar(c: Context, tipo: String, texto: String? = null, moneda: String? = null, cantidad: Long? = null) {
+    fun encolar(c: Context, tipo: String, texto: String? = null, moneda: String? = null, cantidad: Double? = null) {
         if (!activa(c)) return
         try {
             val j = JSONObject().put("ts", System.currentTimeMillis()).put("tipo", tipo)

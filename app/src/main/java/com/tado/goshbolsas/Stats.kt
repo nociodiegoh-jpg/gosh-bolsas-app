@@ -15,15 +15,21 @@ object Stats {
     private fun hoy() = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
     private fun sp(c: Context) = c.getSharedPreferences(NAME, 0)
 
-    fun sumar(c: Context, esBC: Boolean, cantidad: Long) {
-        val k = if (esBC) "bc" else "mon"
+    /** Muestra un número como GOSH: 1,756 · 0.261 (hasta 3 decimales). */
+    fun fmt(v: Double): String = java.text.DecimalFormat("#,##0.###", java.text.DecimalFormatSymbols(Locale.US)).format(v)
+
+    // Las cantidades se guardan en milésimas (los BC llegan con 3 decimales). Claves nuevas "_m":
+    // las de versiones anteriores contaban mal los BC y quedan sin usar.
+    fun sumar(c: Context, esBC: Boolean, cantidad: Double) {
+        val k = if (esBC) "bc_m" else "mon_m"
+        val mil = Math.round(cantidad * 1000)
         val d = hoy()
         val p = sp(c)
         p.edit()
-            .putLong("tot_$k", p.getLong("tot_$k", 0) + cantidad)
-            .putLong("${d}_$k", p.getLong("${d}_$k", 0) + cantidad)
-            .putLong("tot_capturas", p.getLong("tot_capturas", 0) + 1)
-            .putLong("${d}_capturas", p.getLong("${d}_capturas", 0) + 1)
+            .putLong("tot_$k", p.getLong("tot_$k", 0) + mil)
+            .putLong("${d}_$k", p.getLong("${d}_$k", 0) + mil)
+            .putLong("tot_capturas_v2", p.getLong("tot_capturas_v2", 0) + 1)
+            .putLong("${d}_capturas_v2", p.getLong("${d}_capturas_v2", 0) + 1)
             .apply()
     }
 
@@ -32,12 +38,12 @@ object Stats {
         if (ms <= 0) return
         val d = hoy()
         val p = sp(c)
-        p.edit().putLong("tot_ms", p.getLong("tot_ms", 0) + ms).putLong("${d}_ms", p.getLong("${d}_ms", 0) + ms).apply()
+        p.edit().putLong("tot_ms_v2", p.getLong("tot_ms_v2", 0) + ms).putLong("${d}_ms", p.getLong("${d}_ms", 0) + ms).apply()
     }
 
     data class Resumen(
-        val monHoy: Long, val bcHoy: Long, val capHoy: Long, val horasHoy: Double,
-        val monTot: Long, val bcTot: Long, val capTot: Long, val horasTot: Double
+        val monHoy: Double, val bcHoy: Double, val capHoy: Long, val horasHoy: Double,
+        val monTot: Double, val bcTot: Double, val capTot: Long, val horasTot: Double
     ) {
         val copHoy get() = monHoy * COP_POR_MONEDA + bcHoy * COP_POR_BC
         val copTot get() = monTot * COP_POR_MONEDA + bcTot * COP_POR_BC
@@ -48,8 +54,8 @@ object Stats {
     fun resumen(c: Context): Resumen {
         val p = sp(c); val d = hoy()
         return Resumen(
-            p.getLong("${d}_mon", 0), p.getLong("${d}_bc", 0), p.getLong("${d}_capturas", 0), p.getLong("${d}_ms", 0) / 3_600_000.0,
-            p.getLong("tot_mon", 0), p.getLong("tot_bc", 0), p.getLong("tot_capturas", 0), p.getLong("tot_ms", 0) / 3_600_000.0
+            p.getLong("${d}_mon_m", 0) / 1000.0, p.getLong("${d}_bc_m", 0) / 1000.0, p.getLong("${d}_capturas_v2", 0), p.getLong("${d}_ms", 0) / 3_600_000.0,
+            p.getLong("tot_mon_m", 0) / 1000.0, p.getLong("tot_bc_m", 0) / 1000.0, p.getLong("tot_capturas_v2", 0), p.getLong("tot_ms_v2", 0) / 3_600_000.0
         )
     }
 

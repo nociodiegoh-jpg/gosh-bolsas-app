@@ -44,6 +44,8 @@ class BolsaService : AccessibilityService() {
 
     private val btnWords = Regex("(?i)(capturar|atrapar|dibuja|abrir|reclamar|recoger|agarrar|obtener|toca)")
     private var lastResult = ""
+    private var ultimaGanancia = ""
+    private var ultimaGananciaAt = 0L
     private var lastLogTap = 0L
     private var lastDumpKey = ""
     private val timerRx = Regex("(\\d{1,2}):(\\d{2})")
@@ -208,10 +210,28 @@ class BolsaService : AccessibilityService() {
                 lastResult = all; resultadoAt = now
                 log("RESULTADO: ${all.lines().filter { it.isNotBlank() }.take(6).joinToString(" | ")}")
                 if (all.contains("Obtuviste") || all.contains("Has obtenido") || all.contains("Felicidades")) {
+                    // El tipo solo se sabe cuando aparece "Depositado en … saldo BC / saldo de monedas".
+                    // Si el popup aún no terminó de dibujarse, se espera al siguiente evento (no se cuenta dos veces).
+                    val esBC = when {
+                        Regex("saldo\\s+BC").containsMatchIn(all) -> true
+                        Regex("saldo de monedas").containsMatchIn(all) -> false
+                        else -> null
+                    }
                     val cant = cantidadGanada(all)
-                    val esBC = all.contains("BC")
-                    if (cant != null) { Stats.sumar(this, esBC, cant); Cuenta.encolar(this, "captura", null, if (esBC) "bc" else "monedas", cant); log("GANADO: $cant ${if (esBC) "BC" else "monedas"}") }
-                    else log("GANADO: no pude leer la cantidad")
+                    if (esBC == null || cant == null) {
+                        // Cuando termine de dibujarse, el texto cambia y se vuelve a evaluar.
+                        if (cant == null && esBC != null) log("GANADO: no pude leer la cantidad")
+                    } else {
+                        val clave = "${if (esBC) "bc" else "mon"}:$cant"
+                        if (clave == ultimaGanancia && now - ultimaGananciaAt < 6000) {
+                            // Mismo resultado visto otra vez (GOSH redibuja el popup): no se suma de nuevo.
+                        } else {
+                            ultimaGanancia = clave; ultimaGananciaAt = now
+                            Stats.sumar(this, esBC, cant)
+                            Cuenta.encolar(this, "captura", null, if (esBC) "bc" else "monedas", cant)
+                            log("GANADO: ${Stats.fmt(cant)} ${if (esBC) "BC" else "monedas"}")
+                        }
+                    }
                 }
                 // Si se abrió la bolsa y ya estaba reclamada sin que alcanzáramos a tocar, contamos.
                 if (tocoCapturar) sinCapturaSeguidos = 0 else sinCapturaSeguidos++
@@ -350,12 +370,14 @@ class BolsaService : AccessibilityService() {
     }
 
     /** Lee la cantidad ganada del resultado ("Obtuviste … 10 …"). */
-    private fun cantidadGanada(all: String): Long? {
-        val tras = Regex("(?:Obtuviste|Has obtenido|Felicidades)[^\\d]{0,60}?(\\d[\\d.,]*)").find(all)?.groupValues?.get(1)
+    /** GOSH escribe los números al estilo inglés: "1,756" = mil setecientos; "0.261" = cero coma 261 (BC con decimales). */
+    private fun cantidadGanada(all: String): Double? {
+        val num = "\\d[\\d,]*(?:\\.\\d+)?"
+        val tras = Regex("(?:Obtuviste|Has obtenido|Felicidades)[^\\d]{0,60}?($num)").find(all)?.groupValues?.get(1)
         val linea = all.lines().map { it.trim().removePrefix("+").removePrefix("x").removePrefix("×").trim() }
-            .firstOrNull { it.matches(Regex("\\d[\\d.,]*")) }
+            .firstOrNull { it.matches(Regex(num)) }
         val s = (tras ?: linea) ?: return null
-        return s.replace(".", "").replace(",", "").toLongOrNull()?.takeIf { it in 1..10_000_000 }
+        return s.replace(",", "").toDoubleOrNull()?.takeIf { it > 0 && it <= 10_000_000 }
     }
 
     /** Deja todo listo para empezar de cero (al encender desde el botón flotante). */

@@ -9,8 +9,8 @@ android {
         applicationId = "com.tado.goshbolsas"
         minSdk = 24
         targetSdk = 34
-        versionCode = 15
-        versionName = "0.14"
+        versionCode = 16
+        versionName = "0.15"
     }
     signingConfigs {
         create("propia") {

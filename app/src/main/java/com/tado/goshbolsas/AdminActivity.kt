@@ -27,7 +27,7 @@ class AdminActivity : Activity() {
         cargar()
     }
 
-    private fun cop(mon: Long, bc: Long) = "$" + n.format(Math.round(mon * Stats.COP_POR_MONEDA + bc * Stats.COP_POR_BC))
+    private fun cop(mon: Double, bc: Double) = "$" + n.format(Math.round(mon * Stats.COP_POR_MONEDA + bc * Stats.COP_POR_BC))
 
     private fun hace(iso: String?): String {
         if (iso.isNullOrBlank() || iso == "null") return "nunca"
@@ -49,19 +49,19 @@ class AdminActivity : Activity() {
                 lista.removeAllViews()
                 r.onFailure { lista.addView(texto("No se pudo cargar: ${it.message}")) }
                 r.onSuccess { arr ->
-                    var monT = 0L; var bcT = 0L; var monH = 0L; var bcH = 0L
+                    var monT = 0.0; var bcT = 0.0; var monH = 0.0; var bcH = 0.0
                     for (i in 0 until arr.length()) { val o = arr.getJSONObject(i)
-                        monT += o.optLong("mon_tot"); bcT += o.optLong("bc_tot"); monH += o.optLong("mon_hoy"); bcH += o.optLong("bc_hoy") }
-                    lista.addView(texto("${arr.length()} cuentas\nHoy: ${n.format(monH)} monedas · ${n.format(bcH)} BC ≈ ${cop(monH, bcH)}\n" +
-                        "Total: ${n.format(monT)} monedas · ${n.format(bcT)} BC ≈ ${cop(monT, bcT)}", 16f).apply {
+                        monT += o.optDouble("mon_tot", 0.0); bcT += o.optDouble("bc_tot", 0.0); monH += o.optDouble("mon_hoy", 0.0); bcH += o.optDouble("bc_hoy", 0.0) }
+                    lista.addView(texto("${arr.length()} cuentas\nHoy: ${Stats.fmt(monH)} monedas · ${Stats.fmt(bcH)} BC ≈ ${cop(monH, bcH)}\n" +
+                        "Total: ${Stats.fmt(monT)} monedas · ${Stats.fmt(bcT)} BC ≈ ${cop(monT, bcT)}", 16f).apply {
                         setBackgroundColor(0xFFF1F8F3.toInt()); setPadding(24, 24, 24, 24) })
                     for (i in 0 until arr.length()) {
                         val o = arr.getJSONObject(i); val u = o.getString("usuario")
                         lista.addView(Button(this).apply {
                             isAllCaps = false; textSize = 14f; gravity = android.view.Gravity.START
                             text = "$u · ${hace(o.optString("ultima_vez"))}\n" +
-                                "Hoy: ${n.format(o.optLong("mon_hoy"))} mon · ${n.format(o.optLong("bc_hoy"))} BC (${o.optLong("cap_hoy")} bolsas) ≈ ${cop(o.optLong("mon_hoy"), o.optLong("bc_hoy"))}\n" +
-                                "Total: ${n.format(o.optLong("mon_tot"))} mon · ${n.format(o.optLong("bc_tot"))} BC ≈ ${cop(o.optLong("mon_tot"), o.optLong("bc_tot"))}\n" +
+                                "Hoy: ${Stats.fmt(o.optDouble("mon_hoy", 0.0))} mon · ${Stats.fmt(o.optDouble("bc_hoy", 0.0))} BC (${o.optLong("cap_hoy")} bolsas) ≈ ${cop(o.optDouble("mon_hoy", 0.0), o.optDouble("bc_hoy", 0.0))}\n" +
+                                "Total: ${Stats.fmt(o.optDouble("mon_tot", 0.0))} mon · ${Stats.fmt(o.optDouble("bc_tot", 0.0))} BC ≈ ${cop(o.optDouble("mon_tot", 0.0), o.optDouble("bc_tot", 0.0))}\n" +
                                 "v${o.optString("version", "?")} · ${o.optString("dispositivo", "")}"
                             setOnClickListener { verEventos(u) }
                         })
@@ -85,7 +85,7 @@ class AdminActivity : Activity() {
                     val sb = StringBuilder("Registro de $u (últimos ${arr.length()})\n\n")
                     for (i in 0 until arr.length()) { val o = arr.getJSONObject(i)
                         val t = try { local.format(iso.parse(o.getString("ts").take(19))!!) } catch (_: Throwable) { o.optString("ts") }
-                        if (o.optString("tipo") == "captura") sb.append("$t  ★ ${n.format(o.optLong("cantidad"))} ${if (o.optString("moneda") == "bc") "BC" else "monedas"}\n")
+                        if (o.optString("tipo") == "captura") sb.append("$t  ★ ${Stats.fmt(o.optDouble("cantidad", 0.0))} ${if (o.optString("moneda") == "bc") "BC" else "monedas"}\n")
                         else sb.append("$t  ${o.optString("texto")}\n")
                     }
                     lista.addView(texto(sb.toString(), 12f).apply { setTextIsSelectable(true) })
