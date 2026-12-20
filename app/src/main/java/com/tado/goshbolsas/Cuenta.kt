@@ -72,6 +72,14 @@ object Cuenta {
     /** Lo ganado en cada hora de un día (0 = hoy, 1 = ayer), entre todas las cuentas. */
     fun adminPorHora(c: Context, diasAtras: Int) =
         JSONObject(rpc("admin_por_hora", JSONObject().put("p_token", token(c)).put("p_dias_atras", diasAtras)))
+    /** Modo de todos los celulares. Con modo = null solo lo consulta. Devuelve {modo, cambiado}. */
+    fun adminModo(c: Context, modo: String?) = JSONObject(rpc("admin_modo",
+        JSONObject().put("p_token", token(c)).apply { if (modo != null) put("p_modo", modo) }))
+    /** Todo lo de un día (fecha "yyyy-MM-dd"): por hora, por cuenta y totales. */
+    fun adminDia(c: Context, fecha: String) =
+        JSONObject(rpc("admin_dia", JSONObject().put("p_token", token(c)).put("p_fecha", fecha)))
+    /** Días con detalle (último mes) y resumen de cada mes del último año. */
+    fun adminCalendario(c: Context) = JSONObject(rpc("admin_calendario", JSONObject().put("p_token", token(c))))
     fun adminEventos(c: Context, usuario: String) =
         JSONArray(rpc("admin_eventos", JSONObject().put("p_token", token(c)).put("p_usuario", usuario).put("p_limite", 300)))
 
@@ -110,6 +118,7 @@ object Cuenta {
                     lote.forEach { l -> try { arr.put(JSONObject(l)) } catch (_: Throwable) {} }
                     val r = JSONObject(rpc("reportar", JSONObject().put("p_token", token(c)).put("p_version", version).put("p_eventos", arr)))
                     sp(c).edit().putBoolean("admin", r.optBoolean("admin")).putLong("ultimo_envio", System.currentTimeMillis()).apply()
+                    r.optString("modo").takeIf { it.isNotEmpty() }?.let { Prefs.setModo(c, it) }
                     synchronized(lock) {
                         val ahora = cola(c).takeIf { it.exists() }?.readLines()?.filter { it.isNotBlank() } ?: emptyList()
                         cola(c).writeText(ahora.drop(lote.size).joinToString("") { it + "\n" })

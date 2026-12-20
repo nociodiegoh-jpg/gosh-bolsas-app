@@ -46,7 +46,13 @@ class BolsaService : AccessibilityService() {
     private val btnWords = Regex("(?i)(capturar|atrapar|dibuja|abrir|reclamar|recoger|agarrar|obtener|toca)")
     private var lastResult = ""
     private var ultimaGanancia = ""
-    private val MAX_LIVES = 50   // TADO: revisar 20 más (50) antes de recargar
+    // Modo que elige el administrador para todos los celulares:
+    //  medio    = revisa solo los primeros 40 lives y recarga.
+    //  completo = baja hasta el final de la lista, sube del todo y recarga.
+    private fun modoCompleto() = Prefs.modo(this) == "completo"
+    private fun maxLives() = if (modoCompleto()) Int.MAX_VALUE else 40
+    private fun maxSubir() = if (modoCompleto()) 400 else 30
+    private var modoAntes = ""
     private val vistosDesdeRecarga = HashSet<String>()
     private var ultimaGananciaAt = 0L
     private var lastLogTap = 0L
@@ -761,23 +767,26 @@ class BolsaService : AccessibilityService() {
         val clave = cards.joinToString("|") { "${it.nombre}@${it.r.top}" }
         var siguiente: Accion = if (conAcciones) {
             when (accion) {
-                Accion.SUBIR -> if (puedeSubir && pasosSubiendo < 30) Accion.SUBIR else Accion.RECARGAR
+                Accion.SUBIR -> if (puedeSubir && pasosSubiendo < maxSubir()) Accion.SUBIR else Accion.RECARGAR
                 else -> if (puedeBajar) Accion.BAJAR
                         else if (cargando || accion == Accion.RECARGAR) { finIntentos++; if (finIntentos >= 3) Accion.SUBIR else Accion.ESPERAR }
                         else Accion.SUBIR
             }
         } else {
             when (accion) {
-                Accion.SUBIR -> if ((clave == claveAntes && pasosSubiendo >= 2) || pasosSubiendo >= 25) Accion.RECARGAR else Accion.SUBIR
+                Accion.SUBIR -> if ((clave == claveAntes && pasosSubiendo >= 2) || pasosSubiendo >= maxSubir()) Accion.RECARGAR else Accion.SUBIR
                 else -> {
                     finIntentos = if (accion == Accion.BAJAR && clave == claveAntes && !cargando) finIntentos + 1 else 0
                     if (finIntentos >= 3) Accion.SUBIR else Accion.BAJAR
                 }
             }
         }
-        // Solo se revisan los primeros 50 lives de arriba (MAX_LIVES): si ya se vieron sin bolsa, subir y recargar.
+        // Modo medio: solo los primeros 40 lives de arriba; si ya se vieron sin bolsa, subir y recargar.
+        // Modo completo: sin límite, baja hasta que la lista no da más.
+        val modo = Prefs.modo(this)
+        if (modo != modoAntes) { if (modoAntes.isNotEmpty()) log("MODO: ahora $modo (lo cambió el administrador)"); modoAntes = modo }
         cards.forEach { vistosDesdeRecarga.add(it.nombre) }
-        if (siguiente == Accion.BAJAR && vistosDesdeRecarga.size >= MAX_LIVES) {
+        if (siguiente == Accion.BAJAR && vistosDesdeRecarga.size >= maxLives()) {
             log("Revisados ${vistosDesdeRecarga.size} lives de arriba sin bolsa, subiendo a recargar")
             siguiente = Accion.SUBIR
         }

@@ -21,4 +21,7 @@ object Prefs {
     fun setCapturas(c: Context, v: Boolean) = c.getSharedPreferences(NAME, 0).edit().putBoolean("capturas_diag", v).apply()
     fun diag(c: Context) = c.getSharedPreferences(NAME, 0).getBoolean("diag_v2", false)
     fun setDiag(c: Context, v: Boolean) = c.getSharedPreferences(NAME, 0).edit().putBoolean("diag_v2", v).apply()
+    // Modo de trabajo que manda el administrador: "medio" (40 lives) o "completo" (toda la lista).
+    fun modo(c: Context) = c.getSharedPreferences(NAME, 0).getString("modo", "medio") ?: "medio"
+    fun setModo(c: Context, v: String) { if (v == "medio" || v == "completo") c.getSharedPreferences(NAME, 0).edit().putString("modo", v).apply() }
 }
