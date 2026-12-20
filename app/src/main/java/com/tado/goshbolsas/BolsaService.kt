@@ -46,7 +46,7 @@ class BolsaService : AccessibilityService() {
     private val btnWords = Regex("(?i)(capturar|atrapar|dibuja|abrir|reclamar|recoger|agarrar|obtener|toca)")
     private var lastResult = ""
     private var ultimaGanancia = ""
-    private val MAX_LIVES = 30
+    private val MAX_LIVES = 50   // TADO: revisar 20 más (50) antes de recargar
     private val vistosDesdeRecarga = HashSet<String>()
     private var ultimaGananciaAt = 0L
     private var lastLogTap = 0L
@@ -763,7 +763,7 @@ class BolsaService : AccessibilityService() {
                 }
             }
         }
-        // Solo se revisan los primeros 30 lives de arriba: si ya se vieron 30 sin bolsa, subir y recargar.
+        // Solo se revisan los primeros 50 lives de arriba (MAX_LIVES): si ya se vieron sin bolsa, subir y recargar.
         cards.forEach { vistosDesdeRecarga.add(it.nombre) }
         if (siguiente == Accion.BAJAR && vistosDesdeRecarga.size >= MAX_LIVES) {
             log("Revisados ${vistosDesdeRecarga.size} lives de arriba sin bolsa, subiendo a recargar")
