@@ -324,14 +324,18 @@ class BolsaService : AccessibilityService() {
         // Solo el popup de resultado de GOSH: "Depositado en tu saldo…" (ganada) o "…ha sido reclamado / Sé más rápido" (perdida).
         // Antes bastaba "Felicidades" u "Obtuviste" y un mensaje del chat con esas palabras dejaba al bot trabado
         // (en el diagnóstico: 115 resultados falsos en 13 s en el live de Dorainjs).
-        val gano = all.contains("Depositado en")
-        val perdio = !gano && (all.contains("ha sido reclamado") || all.contains("Sé más rápido"))
+        // Con varias bolsas en el live, GOSH las pone una al lado de otra (como páginas). La que ya se reclamó
+        // sigue en el árbol, fuera de la pantalla, con su "Depositado en…". Antes eso hacía creer que la página
+        // nueva (con "Capturar") también era un resultado y no se tocaba. Ahora solo cuenta lo que está a la vista.
+        val visTxt = if (isPopup) nodes.filter { enVista(it, screen) }.joinToString("\n") { txt(it) } else all
+        val gano = visTxt.contains("Depositado en")
+        val perdio = !gano && (visTxt.contains("ha sido reclamado") || visTxt.contains("Sé más rápido"))
         val resultado = gano || perdio
         if (!isPopup || resultado) { capturarDesde = 0L; pararRafaga() }
         if (resultado) {
-            if (all != lastResult) {
-                lastResult = all; resultadoAt = now
-                log("RESULTADO: ${all.lines().filter { it.isNotBlank() }.take(6).joinToString(" | ")}")
+            if (visTxt != lastResult) {
+                lastResult = visTxt; resultadoAt = now
+                log("RESULTADO: ${visTxt.lines().filter { it.isNotBlank() }.take(6).joinToString(" | ")}")
                 if (perdio && now - ultimaPerdidaAt > 4000) {
                     ultimaPerdidaAt = now
                     Stats.perdida(this)
@@ -341,11 +345,11 @@ class BolsaService : AccessibilityService() {
                     // El tipo solo se sabe cuando aparece "Depositado en … saldo BC / saldo de monedas".
                     // Si el popup aún no terminó de dibujarse, se espera al siguiente evento (no se cuenta dos veces).
                     val esBC = when {
-                        Regex("saldo\\s+BC").containsMatchIn(all) -> true
-                        Regex("saldo de monedas").containsMatchIn(all) -> false
+                        Regex("saldo\\s+BC").containsMatchIn(visTxt) -> true
+                        Regex("saldo de monedas").containsMatchIn(visTxt) -> false
                         else -> null
                     }
-                    val cant = cantidadGanada(all)
+                    val cant = cantidadGanada(visTxt)
                     if (esBC == null || cant == null) {
                         // Cuando termine de dibujarse, el texto cambia y se vuelve a evaluar.
                         if (cant == null && esBC != null) log("GANADO: no pude leer la cantidad")
@@ -365,22 +369,29 @@ class BolsaService : AccessibilityService() {
                 if (tocoCapturar) sinCapturaSeguidos = 0 else sinCapturaSeguidos++
                 tocoCapturar = false
             }
-            // Puede haber varias bolsas una al lado de otra: después de reclamar, pasar a la de la derecha.
-            if (deslizadas < 25 && intentoDeslizarPara != lastResult && now - resultadoAt > 250) {
+            // Varias bolsas una al lado de otra: después de reclamar, pasar YA a la siguiente (antes se esperaba
+            // 0,25 s + 0,7 s y, con 3 o más bolsas abiertas a la vez, otros las tomaban primero).
+            // ¿Hay otra bolsa a la derecha? (su botón o su título están en el árbol, fuera de la pantalla)
+            val hayOtra = nodes.any { n -> !enVista(n, screen) && Rect().also { n.getBoundsInScreen(it) }.centerX() > screen.centerX() &&
+                (txt(n).contains("de la suerte") || (n.className?.endsWith("Button") == true && btnWords.containsMatchIn(txt(n)) && !txt(n).startsWith("Cerrar"))) }
+            val leido = !gano || now - ultimaGananciaAt < 3000 || now - resultadoAt > 400   // que el monto quede anotado antes de pasar
+            if (hayOtra && deslizadas < 25 && intentoDeslizarPara != lastResult && leido) {
                 intentoDeslizarPara = lastResult; deslizadas++
+                // El "pasador" de bolsas: el nodo desplazable que contiene los popups (no la lista ni el live).
                 val pager = nodes.firstOrNull { n ->
                     n.className?.contains("ScrollView") != true &&
                     n.actionList?.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD.id } == true &&
-                    Rect().also { n.getBoundsInScreen(it) }.let { it.width() > screen.width() / 2 && it.height() < screen.height() * 0.95 }
+                    (0 until n.childCount).any { i -> n.getChild(i)?.let { txt(it).contains("de la suerte") } == true }
                 }
                 if (pager == null || !pager.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
                     val y = screen.height() * 0.45f
-                    gesture(Path().apply { moveTo(screen.width() * 0.85f, y); lineTo(screen.width() * 0.15f, y) }, 220)
+                    gesture(Path().apply { moveTo(screen.width() * 0.85f, y); lineTo(screen.width() * 0.15f, y) }, 160)
                 }
-                requestScan(700); return
+                log("Paso a la siguiente bolsa del live (${deslizadas})")
+                requestScan(250); return
             }
             val cerrar = nodes.firstOrNull { txt(it) == "Cerrar" }
-            if (cerrar != null && now - lastClick > 600 && now - resultadoAt > 900) {
+            if (cerrar != null && now - lastClick > 600 && now - resultadoAt > (if (hayOtra) 900 else 450)) {
                 lastClick = now; tap(cerrar); deslizadas = 0
                 // Puede haber más bolsas en el mismo live: reiniciamos la espera y seguimos revisando.
                 ultimaBolsa = now
@@ -576,6 +587,12 @@ class BolsaService : AccessibilityService() {
         val t = normal(nombreTarjeta); if (t.isEmpty()) return false
         return normal(clave) == t || aliasTarjeta[clave]?.let { normal(it) == t } == true
     }
+    /** Nodo que está a la vista (no la bolsa de al lado que asoma en el borde). */
+    private fun enVista(n: AccessibilityNodeInfo, screen: Rect): Boolean {
+        val r = Rect(); n.getBoundsInScreen(r)
+        val cx = r.centerX()
+        return cx >= screen.left + screen.width() * 0.15 && cx <= screen.right - screen.width() * 0.15
+    }
     private fun mmss(s: Int) = "%d:%02d".format(s / 60, s % 60)
     private val iconoRx = Regex("(\\d{1,2}:\\d{2}\\s*\\n\\s*)?\\d{1,2}")
     private val recogiendoRx = Regex("^Recogiendo[.…]*$")
@@ -653,25 +670,36 @@ class BolsaService : AccessibilityService() {
     private var aperturasSinPopup = 0
     private val visitados = HashMap<String, Long>()
 
-    private data class Tarjeta(val r: Rect, val nombre: String, val etiqueta: Boolean)
+    private data class Tarjeta(val r: Rect, val nombre: String, val etiqueta: Boolean, val vTop: Int, val vBot: Int)
 
     private fun scanList(nodes: List<AccessibilityNodeInfo>, screen: Rect, now: Long) {
         if (visitados.size > 200) visitados.entries.removeAll { now - it.value > 120000 }
-        // Esperar a que termine la acción anterior (deslizar, recargar, entrar) antes de decidir otra.
-        val espera = when (accion) { Accion.BAJAR -> 650L; Accion.SUBIR -> 350L; Accion.RECARGAR -> 2500L; Accion.ENTRAR -> 2500L; Accion.ESPERAR -> 1000L; Accion.NADA -> 0L }
-        if (now - accionAt < espera) { requestScan(espera - (now - accionAt) + 20); return }
-
         val navTop = (nodes.firstOrNull { txt(it) == "Inicio" }?.let { Rect().also { r -> it.getBoundsInScreen(r) }.top }) ?: (screen.height() * 0.93).toInt()
-        val premios = nodes.filter { txt(it) == "Recompensas" }.map { Rect().also { r -> it.getBoundsInScreen(r) } }
-        val cards = nodes.filter { esTarjeta(it) }.mapNotNull { n ->
-            val r = Rect(); n.getBoundsInScreen(r)
-            if (r.top < screen.height() * 0.15 || r.top + 60 > navTop || r.width() < 100) return@mapNotNull null
-            Tarjeta(r, txt(n).lines().last().trim(), premios.any { p -> r.contains(p.centerX(), p.centerY()) })
-        }
-        val cargando = nodes.any { txt(it).startsWith("Cargando") }
         // La lista de lives (ScrollView de Flutter). Flutter solo ofrece "desplazar hacia adelante/atrás"
         // cuando de verdad se puede: así sabemos con certeza si estamos al final o arriba del todo.
         val lista = nodes.firstOrNull { it.className?.endsWith("ScrollView") == true && it.className?.contains("Horizontal") != true }
+        val listaTop = lista?.let { Rect().also { r -> it.getBoundsInScreen(r) }.top }?.takeIf { it > 0 } ?: (screen.height() * 0.15).toInt()
+        val premios = nodes.filter { txt(it) == "Recompensas" }.map { Rect().also { r -> it.getBoundsInScreen(r) } }
+        // Antes solo contaban las tarjetas con la parte de arriba a la vista: al deslizar, las que quedaban
+        // cortadas arriba o abajo se saltaban aunque tuvieran bolsa. Ahora cuenta cualquier tarjeta de la que
+        // se vea un pedazo, y la etiqueta "Recompensas" basta con que se vea.
+        val cards = nodes.filter { esTarjeta(it) }.mapNotNull { n ->
+            val r = Rect(); n.getBoundsInScreen(r)
+            val vTop = maxOf(r.top, listaTop); val vBot = minOf(r.bottom, navTop)
+            if (vBot - vTop < 50 || r.width() < 100) return@mapNotNull null
+            Tarjeta(r, txt(n).lines().last().trim(),
+                premios.any { p -> r.contains(p.centerX(), p.centerY()) && p.centerY() in vTop..vBot }, vTop, vBot)
+        }
+        val cargando = nodes.any { txt(it).startsWith("Cargando") }
+
+        // Esperar a que termine la acción anterior antes de decidir otra; pero si mientras la lista se mueve
+        // ya se ve una bolsa, se entra de una vez (no se espera a que pare).
+        val espera = when (accion) { Accion.BAJAR -> 650L; Accion.SUBIR -> 350L; Accion.RECARGAR -> 2500L; Accion.ENTRAR -> 2500L; Accion.ESPERAR -> 1000L; Accion.NADA -> 0L }
+        if (now - accionAt < espera) {
+            val yaSeVe = accion != Accion.ENTRAR && agendaDebida(now) == null &&
+                now - accionAt > (if (accion == Accion.RECARGAR) 900 else 320) && cards.any { it.etiqueta && libre(it.nombre, now) }
+            if (!yaSeVe) { requestScan(minOf(espera - (now - accionAt) + 20, 150)); return }
+        }
 
         // ¿Intentamos entrar a un live y seguimos en la lista? El toque no funcionó.
         if (accion == Accion.ENTRAR) {
@@ -698,7 +726,7 @@ class BolsaService : AccessibilityService() {
         if (toca != null && objetivo == null && now - avisoBuscando > 5000) { avisoBuscando = now; log("AGENDA: buscando '$toca' en la lista para volver") }
         if (objetivo != null) {
             // Toque real en la tarjeta (las de GOSH no siempre aceptan el clic de accesibilidad).
-            val y = minOf(objetivo.r.top + objetivo.r.height() * 0.35f, navTop - 30f)
+            val y = (objetivo.vTop + objetivo.vBot) / 2f          // en la parte de la tarjeta que se ve
             gesture(Path().apply { moveTo(objetivo.r.exactCenterX(), y) }, 50)
             accion = Accion.ENTRAR; accionAt = now; entrandoA = objetivo.nombre; entroConEtiqueta = objetivo.etiqueta
             pasosSubiendo = 0
