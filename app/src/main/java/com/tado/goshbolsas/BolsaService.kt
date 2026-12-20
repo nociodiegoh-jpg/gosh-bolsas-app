@@ -366,7 +366,13 @@ class BolsaService : AccessibilityService() {
                     }
                 }
                 // Si se abrió la bolsa y ya estaba reclamada sin que alcanzáramos a tocar, contamos.
-                if (tocoCapturar) sinCapturaSeguidos = 0 else sinCapturaSeguidos++
+                // GOSH redibuja el resultado 2-3 veces: antes cada redibujo contaba como "bolsa ya reclamada"
+                // y a la segunda decía "No quedan bolsas" e ignoraba el ícono 30 s (se perdían las demás bolsas
+                // del live). Ahora se cuenta una sola vez por bolsa, y solo si nunca se vio su botón.
+                if (!resultadoContado) {
+                    resultadoContado = true
+                    if (tocoCapturar || vioBoton) sinCapturaSeguidos = 0 else sinCapturaSeguidos++
+                }
                 tocoCapturar = false
             }
             // Varias bolsas una al lado de otra: después de reclamar, pasar YA a la siguiente (antes se esperaba
@@ -376,7 +382,7 @@ class BolsaService : AccessibilityService() {
                 (txt(n).contains("de la suerte") || (n.className?.endsWith("Button") == true && btnWords.containsMatchIn(txt(n)) && !txt(n).startsWith("Cerrar"))) }
             val leido = !gano || now - ultimaGananciaAt < 3000 || now - resultadoAt > 400   // que el monto quede anotado antes de pasar
             if (hayOtra && deslizadas < 25 && intentoDeslizarPara != lastResult && leido) {
-                intentoDeslizarPara = lastResult; deslizadas++
+                intentoDeslizarPara = lastResult; deslizadas++; resultadoContado = false; vioBoton = false
                 // El "pasador" de bolsas: el nodo desplazable que contiene los popups (no la lista ni el live).
                 val pager = nodes.firstOrNull { n ->
                     n.className?.contains("ScrollView") != true &&
@@ -392,7 +398,7 @@ class BolsaService : AccessibilityService() {
             }
             val cerrar = nodes.firstOrNull { txt(it) == "Cerrar" }
             if (cerrar != null && now - lastClick > 600 && now - resultadoAt > (if (hayOtra) 900 else 450)) {
-                lastClick = now; tap(cerrar); deslizadas = 0
+                lastClick = now; tap(cerrar); deslizadas = 0; resultadoContado = false; vioBoton = false
                 // Puede haber más bolsas en el mismo live: reiniciamos la espera y seguimos revisando.
                 ultimaBolsa = now
                 if (sinCapturaSeguidos >= 2) { doneLive = lastLiveKey; doneAt = now; log("No quedan bolsas por reclamar en '$lastLiveKey'") }
@@ -431,7 +437,7 @@ class BolsaService : AccessibilityService() {
             if (btn != null) {
                 val secs = parseSecs(txt(btn))
                 val rb = Rect(); btn.getBoundsInScreen(rb); btnX = rb.exactCenterX(); btnY = rb.exactCenterY()
-                btnNodo = btn
+                btnNodo = btn; vioBoton = true; resultadoContado = false
                 if (secs != null) {
                     // Momento exacto en que el contador cambia de número = ese número de segundos para llegar a 0.
                     if (secs != ultSecs) { ceroAt = now + secs * 1000L; ultSecs = secs }
@@ -488,6 +494,9 @@ class BolsaService : AccessibilityService() {
         val filtrosVivo = nodes.any { txt(it) == "Recientes" } && nodes.any { txt(it) == "Todos" }
         val enLista = tabVivo != null && (tabVivo.isSelected || filtrosVivo) && nodes.any { esTarjeta(it) }
         if (!inLive) {
+            // En la lista: lo que se sepa del live anterior ya no vale. Antes, al volver a un live agendado,
+            // se seguía usando la hora de la primera visita y salía al instante ("SIN ICONO" con "Cargando…").
+            if (enLista) lastLiveKey = ""
             if (enLista && Prefs.saltar(this)) scanList(nodes, screen, now)
             return
         }
@@ -500,7 +509,7 @@ class BolsaService : AccessibilityService() {
             accion = Accion.NADA                     // entramos bien: la lista empieza de cero al volver
         }
         // Este live está agendado para más tarde (contador largo): no esperar aquí, seguir buscando.
-        val ag = agenda[live]
+        val ag = agenda.entries.firstOrNull { mismoLive(it.key, live) || it.key == live }?.value
         if (ag != null && ag - now > VOLVER_MS && Prefs.saltar(this)) {
             if (now - lastSwipe > 1500) {
                 lastSwipe = now
@@ -538,8 +547,9 @@ class BolsaService : AccessibilityService() {
         var espera = if (ultimaBolsa == 0L && entroConEtiqueta) 12000L else 6000L
         // Si toca volver a una bolsa agendada en otro live, no esperar aquí.
         val toca = agendaDebida(now)
-        if (toca != null && toca != live) espera = 0L
-        if (toca == live) espera = 12000L
+        val esToca = toca != null && (toca == live || mismoLive(toca, live))
+        if (toca != null && !esToca) espera = 0L
+        if (esToca) espera = 12000L
         if (Prefs.saltar(this) && now - desde > espera && now - lastSwipe > 1500) {
             lastSwipe = now
             if (ultimaBolsa == 0L && entroConEtiqueta) {
@@ -666,6 +676,8 @@ class BolsaService : AccessibilityService() {
     private val intentosEntrar = HashMap<String, Int>()
     private var ultimaBolsa = 0L
     private var sinCapturaSeguidos = 0
+    private var resultadoContado = false
+    private var vioBoton = false
     private var tocoCapturar = false
     private var aperturasSinPopup = 0
     private val visitados = HashMap<String, Long>()
@@ -802,9 +814,11 @@ class BolsaService : AccessibilityService() {
     private fun liveName(nodes: List<AccessibilityNodeInfo>): String {
         val n = nodes.firstOrNull {
             val r = Rect(); it.getBoundsInScreen(r)
-            r.top < 150 && r.left in 80..300 && txt(it).isNotEmpty() && it.isClickable
+            val t = txt(it)
+            // Ni números sueltos ("2" salió como nombre y dejó al bot entrando y saliendo de un live) ni textos de varias líneas.
+            r.top < 150 && r.left in 80..300 && t.isNotEmpty() && it.isClickable && !t.contains('\n') && !t.matches(Regex("[\\d.,]+[KkMm]?"))
         }
-        return n?.let { txt(it) } ?: ""
+        return n?.let { txt(it) } ?: entrandoA
     }
 
     // ---------- utilidades ----------
