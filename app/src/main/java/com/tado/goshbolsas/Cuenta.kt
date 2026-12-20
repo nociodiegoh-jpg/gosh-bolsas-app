@@ -69,6 +69,9 @@ object Cuenta {
     fun borrarCuenta(c: Context) { rpc("borrar_mi_cuenta", JSONObject().put("p_token", token(c))); salir(c) }
 
     fun adminResumen(c: Context) = JSONArray(rpc("admin_resumen", JSONObject().put("p_token", token(c))))
+    /** Lo ganado en cada hora de un día (0 = hoy, 1 = ayer), entre todas las cuentas. */
+    fun adminPorHora(c: Context, diasAtras: Int) =
+        JSONObject(rpc("admin_por_hora", JSONObject().put("p_token", token(c)).put("p_dias_atras", diasAtras)))
     fun adminEventos(c: Context, usuario: String) =
         JSONArray(rpc("admin_eventos", JSONObject().put("p_token", token(c)).put("p_usuario", usuario).put("p_limite", 300)))
 

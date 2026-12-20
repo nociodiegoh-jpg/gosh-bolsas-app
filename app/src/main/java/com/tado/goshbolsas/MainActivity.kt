@@ -47,14 +47,17 @@ class MainActivity : Activity() {
         swAuto = sw("Atrapar bolsas automáticamente", Prefs.auto(c)) { Prefs.setAuto(c, it); pintar() }
         aj.addView(swAuto)
         aj.addView(sw("Buscar bolsas en la lista EN VIVO", Prefs.saltar(c)) { Prefs.setSaltar(c, it) })
+        aj.addView(sw("Mientras un contador es largo, buscar otras bolsas y volver a tiempo", Prefs.agenda(c)) { Prefs.setAgenda(c, it) })
         aj.addView(sw("Alarma \"¡Cárgame!\" con menos de 15 % de batería", Prefs.alarmaBateria(c)) { Prefs.setAlarmaBateria(c, it) })
         aj.addView(sw("Actualizarse sola (sin preguntar)", Prefs.autoUpdate(c)) { Prefs.setAutoUpdate(c, it) })
         aj.addView(sw("Modo diagnóstico (solo si te lo piden)", Prefs.diag(c)) { Prefs.setDiag(c, it) })
+        aj.addView(sw("Capturas de pantalla para diagnóstico (cada 5 min, máx. 250)", Prefs.capturas(c)) { Prefs.setCapturas(c, it) })
         aj.addView(Ui.boton(c, "🔋  Quitar ahorro de batería") {
             try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName"))) }
             catch (_: Throwable) { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
         })
         aj.addView(Ui.boton(c, "📤  Enviar diagnóstico") { share() })
+        aj.addView(Ui.boton(c, "🖼️  Enviar capturas de diagnóstico") { compartirCapturas() })
         l.addView(aj)
 
         // Actualización
@@ -150,24 +153,27 @@ class MainActivity : Activity() {
             Ui.cuadro(c, "🪙", Ui.num(r.monHoy), "monedas", Ui.AMARILLO),
             Ui.cuadro(c, "💎", Ui.num(r.bcHoy, 3), "BC", Ui.AZUL),
             Ui.cuadro(c, "🎁", Ui.num(r.capHoy.toDouble()), "bolsas")))
+        val intentos = r.capHoy + r.perdidasHoy
+        if (intentos > 0) ganancias.addView(Ui.texto(c, "🎯 Efectividad hoy: ${r.capHoy} de $intentos bolsas (${Math.round(r.capHoy * 100.0 / intentos)} %)", 13f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
         ganancias.addView(Ui.espacio(c, 14))
         ganancias.addView(Ui.titulo(c, "DESDE QUE EMPEZASTE"))
         ganancias.addView(Ui.texto(c, Ui.cop(r.copTot), 24f, Ui.TEXTO, true))
         ganancias.addView(Ui.texto(c, "🪙 ${Ui.num(r.monTot)} monedas  ·  💎 ${Ui.num(r.bcTot, 3)} BC  ·  🎁 ${Ui.num(r.capTot.toDouble())} bolsas", 13f, Ui.SUAVE))
 
-        // ----- Estimado -----
+        // ----- Estimado (tiene en cuenta el tiempo que de verdad trabaja) -----
         estimado.removeAllViews()
         estimado.addView(Ui.titulo(c, "¿CUÁNTO PUEDES GANAR?"))
-        if (r.horasTot >= 0.25 && r.copTot > 0) {
-            val hora = r.copPorHora
-            estimado.addView(Ui.texto(c, "Gana unos ${Ui.cop(hora)} por cada hora que trabaja.", 15f))
-            estimado.addView(Ui.texto(c, "Si trabaja todo el día (24 h):", 14f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
-            estimado.addView(Ui.renglon(c, "☀️", "Al día", Ui.cop(hora * 24), Ui.VERDE))
-            estimado.addView(Ui.renglon(c, "📅", "Al mes", Ui.cop(hora * 24 * 30), Ui.VERDE))
-            estimado.addView(Ui.renglon(c, "🏆", "Al año", Ui.cop(hora * 24 * 365), Ui.VERDE))
-            estimado.addView(Ui.texto(c, "Si trabaja 8 horas al día: ${Ui.cop(hora * 8)} al día · ${Ui.cop(hora * 8 * 30)} al mes", 13f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
-            estimado.addView(Ui.texto(c, "Calculado con ${Ui.num(r.horasTot, 1)} horas de trabajo. Mientras más trabaje, más exacto.", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 10), 0, 0) })
-        } else estimado.addView(Ui.texto(c, "Déjala trabajar al menos 15 minutos y aquí te digo cuánto puedes ganar al día y al mes.", 15f, Ui.SUAVE))
+        val pr = Stats.proyeccion(c)
+        if (pr.horas >= 0.25 && pr.copPorHora > 0) {
+            estimado.addView(Ui.texto(c, "Gana unos ${Ui.cop(pr.copPorHora)} por cada hora que trabaja.", 15f))
+            estimado.addView(Ui.texto(c, "En los últimos días trabaja en promedio ${Ui.num(pr.horasPorDia, 1)} h al día. Si sigue igual:", 14f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
+            estimado.addView(Ui.renglon(c, "☀️", "Al día", Ui.cop(pr.dia), Ui.VERDE))
+            estimado.addView(Ui.renglon(c, "🗓️", "A la semana", Ui.cop(pr.semana), Ui.VERDE))
+            estimado.addView(Ui.renglon(c, "📅", "Al mes", Ui.cop(pr.mes), Ui.VERDE))
+            estimado.addView(Ui.renglon(c, "🏆", "Al año", Ui.cop(pr.anio), Ui.VERDE))
+            estimado.addView(Ui.texto(c, "Si trabajara 24 h al día: ${Ui.cop(pr.copPorHora * 24)} al día · ${Ui.cop(pr.copPorHora * 24 * 30)} al mes", 13f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
+            estimado.addView(Ui.texto(c, "Calculado con ${Ui.num(pr.horas, 1)} horas de trabajo en ${Ui.num(pr.dias, 1)} días. Mientras más trabaje, más exacto.", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 10), 0, 0) })
+        } else estimado.addView(Ui.texto(c, "Déjala trabajar al menos 15 minutos y aquí te digo cuánto puedes ganar al día, la semana, el mes y el año.", 15f, Ui.SUAVE))
         estimado.addView(Ui.texto(c, "💡 7.000 monedas = \$2.000 · 1 BC = ${Ui.num(Stats.MONEDAS_POR_BC, 2)} monedas", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
     }
 
@@ -192,6 +198,33 @@ class MainActivity : Activity() {
         text = t; isChecked = v; textSize = 16f; setTextColor(Ui.TEXTO)
         setPadding(0, Ui.dp(this@MainActivity, 10), 0, Ui.dp(this@MainActivity, 10))
         setOnCheckedChangeListener { _, ch -> f(ch) }
+    }
+
+    /** Junta las capturas de diagnóstico en un .zip y abre "Compartir". */
+    private fun compartirCapturas() {
+        val c = this
+        val fotos = File(filesDir, "capturas").listFiles()?.filter { it.name.startsWith("cap_") }?.sortedBy { it.name } ?: emptyList()
+        if (fotos.isEmpty()) {
+            Toast.makeText(c, if (Prefs.capturas(c)) "Aún no hay capturas: se toma una cada 5 min con GOSH abierto" else "Primero activa \"Capturas de pantalla para diagnóstico\"", Toast.LENGTH_LONG).show()
+            return
+        }
+        Toast.makeText(c, "Preparando ${fotos.size} capturas…", Toast.LENGTH_SHORT).show()
+        Thread {
+            try {
+                val dir = File(filesDir, "dumps").apply { mkdirs() }
+                val zip = File(dir, "capturas.zip")
+                java.util.zip.ZipOutputStream(zip.outputStream().buffered()).use { z ->
+                    File(filesDir, "registro.txt").takeIf { it.exists() }?.let { z.putNextEntry(java.util.zip.ZipEntry("registro.txt")); it.inputStream().use { i -> i.copyTo(z) }; z.closeEntry() }
+                    for (f in fotos) { z.putNextEntry(java.util.zip.ZipEntry(f.name)); f.inputStream().use { it.copyTo(z) }; z.closeEntry() }
+                }
+                val uri = FileProvider.getUriForFile(c, "com.tado.goshbolsas.files", zip)
+                runOnUiThread {
+                    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                        type = "application/zip"; putExtra(Intent.EXTRA_STREAM, uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }, "Enviar capturas"))
+                }
+            } catch (t: Throwable) { runOnUiThread { Toast.makeText(c, "No se pudo: ${t.message}", Toast.LENGTH_LONG).show() } }
+        }.start()
     }
 
     private fun share() {

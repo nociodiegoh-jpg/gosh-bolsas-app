@@ -13,6 +13,12 @@ object Prefs {
     // Apagado por defecto: guardar la pantalla cada 1,5 s cargaba mucho los celulares sencillos.
     fun alarmaBateria(c: Context) = c.getSharedPreferences(NAME, 0).getBoolean("alarma_bateria", true)
     fun setAlarmaBateria(c: Context, v: Boolean) = c.getSharedPreferences(NAME, 0).edit().putBoolean("alarma_bateria", v).apply()
+    // Salir a buscar otras bolsas mientras un contador largo corre, y volver a tiempo.
+    fun agenda(c: Context) = c.getSharedPreferences(NAME, 0).getBoolean("agenda", true)
+    fun setAgenda(c: Context, v: Boolean) = c.getSharedPreferences(NAME, 0).edit().putBoolean("agenda", v).apply()
+    // Foto de la pantalla de GOSH cada 5 min para diagnóstico (máx. 250). Apagado por defecto.
+    fun capturas(c: Context) = c.getSharedPreferences(NAME, 0).getBoolean("capturas_diag", false)
+    fun setCapturas(c: Context, v: Boolean) = c.getSharedPreferences(NAME, 0).edit().putBoolean("capturas_diag", v).apply()
     fun diag(c: Context) = c.getSharedPreferences(NAME, 0).getBoolean("diag_v2", false)
     fun setDiag(c: Context, v: Boolean) = c.getSharedPreferences(NAME, 0).edit().putBoolean("diag_v2", v).apply()
 }

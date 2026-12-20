@@ -43,9 +43,51 @@ object Stats {
         p.edit().putLong("tot_ms_v2", p.getLong("tot_ms_v2", 0) + ms).putLong("${d}_ms", p.getLong("${d}_ms", 0) + ms).apply()
     }
 
+    /** Bolsa perdida (otro la reclamó primero). Sirve para ver la efectividad. */
+    fun perdida(c: Context) {
+        val d = hoy(); val p = sp(c)
+        p.edit().putLong("${d}_perdidas", p.getLong("${d}_perdidas", 0) + 1).putLong("tot_perdidas", p.getLong("tot_perdidas", 0) + 1).apply()
+    }
+
+    /**
+     * Proyección que SÍ tiene en cuenta el tiempo: con los últimos 7 días calcula cuánto gana por hora
+     * trabajando y cuántas horas trabaja de verdad al día (en promedio). Así "al día / semana / mes / año"
+     * es lo que pasaría si sigue trabajando las mismas horas que viene trabajando, no 24 h.
+     */
+    data class Proyeccion(val copPorHora: Double, val horasPorDia: Double, val dias: Double, val horas: Double) {
+        val dia get() = copPorHora * horasPorDia
+        val semana get() = dia * 7
+        val mes get() = dia * 30
+        val anio get() = dia * 365
+    }
+
+    fun proyeccion(c: Context): Proyeccion {
+        val p = sp(c)
+        val f = SimpleDateFormat("yyyyMMdd", Locale.US)
+        val cal = java.util.Calendar.getInstance()
+        var cop = 0.0; var ms = 0L; var primero = -1
+        for (i in 0 until 7) {
+            val d = f.format(cal.time)
+            val m = p.getLong("${d}_ms", 0)
+            if (m > 0) {
+                ms += m; primero = i
+                cop += p.getLong("${d}_mon_m", 0) / 1000.0 * COP_POR_MONEDA + p.getLong("${d}_bc_m", 0) / 1000.0 * COP_POR_BC
+            }
+            cal.add(java.util.Calendar.DAY_OF_MONTH, -1)
+        }
+        if (ms <= 0) return Proyeccion(0.0, 0.0, 0.0, 0.0)
+        // Días transcurridos desde el primer día con actividad (hoy cuenta solo lo que va del día).
+        val ahora = java.util.Calendar.getInstance()
+        val hoyFrac = (ahora.get(java.util.Calendar.HOUR_OF_DAY) * 60 + ahora.get(java.util.Calendar.MINUTE)) / 1440.0
+        val dias = maxOf(1.0, primero + hoyFrac)
+        val horas = ms / 3_600_000.0
+        return Proyeccion(cop / horas, minOf(24.0, horas / dias), dias, horas)
+    }
+
     data class Resumen(
         val monHoy: Double, val bcHoy: Double, val capHoy: Long, val horasHoy: Double,
-        val monTot: Double, val bcTot: Double, val capTot: Long, val horasTot: Double
+        val monTot: Double, val bcTot: Double, val capTot: Long, val horasTot: Double,
+        val perdidasHoy: Long = 0
     ) {
         val copHoy get() = monHoy * COP_POR_MONEDA + bcHoy * COP_POR_BC
         val copTot get() = monTot * COP_POR_MONEDA + bcTot * COP_POR_BC
@@ -57,7 +99,8 @@ object Stats {
         val p = sp(c); val d = hoy()
         return Resumen(
             p.getLong("${d}_mon_m", 0) / 1000.0, p.getLong("${d}_bc_m", 0) / 1000.0, p.getLong("${d}_capturas_v2", 0), p.getLong("${d}_ms", 0) / 3_600_000.0,
-            p.getLong("tot_mon_m", 0) / 1000.0, p.getLong("tot_bc_m", 0) / 1000.0, p.getLong("tot_capturas_v2", 0), p.getLong("tot_ms_v2", 0) / 3_600_000.0
+            p.getLong("tot_mon_m", 0) / 1000.0, p.getLong("tot_bc_m", 0) / 1000.0, p.getLong("tot_capturas_v2", 0), p.getLong("tot_ms_v2", 0) / 3_600_000.0,
+            p.getLong("${d}_perdidas", 0)
         )
     }
 
