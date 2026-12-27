@@ -78,6 +78,8 @@ object Cuenta {
     /** Todo lo de un día (fecha "yyyy-MM-dd"): por hora, por cuenta y totales. */
     fun adminDia(c: Context, fecha: String) =
         JSONObject(rpc("admin_dia", JSONObject().put("p_token", token(c)).put("p_fecha", fecha)))
+    /** Retiro: el conteo visible de hoy empieza de 0 desde este momento. No borra nada. */
+    fun adminRetiro(c: Context) = JSONObject(rpc("admin_retiro", JSONObject().put("p_token", token(c))))
     /** Días con detalle (último mes) y resumen de cada mes del último año. */
     fun adminCalendario(c: Context) = JSONObject(rpc("admin_calendario", JSONObject().put("p_token", token(c))))
     fun adminEventos(c: Context, usuario: String) =

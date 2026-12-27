@@ -16,10 +16,11 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * Panel del administrador, en 4 pestañas:
+ * Panel del administrador, en 5 pestañas:
  *  🏠 Hoy        lo que van ganando hoy, cuánto se puede ganar y la gráfica de hoy.
  *  📅 Calendario elegir un día del último mes y ver todo de ese día; y el resumen de cada mes.
  *  👥 Cuentas    cada celular, cuánto lleva y lo que ha hecho.
+ *  💵 Retiro     pone en 0 el conteo de hoy sin borrar nada (el calendario guarda el día completo).
  *  ⚙️ Modo       medio o completo, para todos los celulares a la vez.
  */
 class AdminActivity : Activity() {
@@ -30,7 +31,7 @@ class AdminActivity : Activity() {
     private val bogota: TimeZone = TimeZone.getTimeZone("America/Bogota")
     private val ymd = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = bogota }
 
-    private enum class Tab(val icono: String, val nombre: String) { HOY("🏠", "Hoy"), CAL("📅", "Calendario"), CUENTAS("👥", "Cuentas"), MODO("⚙️", "Modo") }
+    private enum class Tab(val icono: String, val nombre: String) { HOY("🏠", "Hoy"), CAL("📅", "Calendario"), CUENTAS("👥", "Cuentas"), RETIRO("💵", "Retiro"), MODO("⚙️", "Modo") }
     private var tab = Tab.HOY
     private var viendoEventos = false
 
@@ -77,9 +78,9 @@ class AdminActivity : Activity() {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
                 background = Ui.fondoRedondo(if (sel) Ui.VERDE else 0xFF1B2128.toInt(), Ui.dp(c, 14).toFloat())
                 setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 8))
-                layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = Ui.dp(c, 3); marginEnd = Ui.dp(c, 3) }
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = Ui.dp(c, 2); marginEnd = Ui.dp(c, 2) }
                 addView(Ui.texto(c, t.icono, 20f).apply { gravity = Gravity.CENTER })
-                addView(Ui.texto(c, t.nombre, 12f, if (sel) 0xFF052E16.toInt() else Ui.SUAVE, true).apply { gravity = Gravity.CENTER; maxLines = 1 })
+                addView(Ui.texto(c, t.nombre, 10.5f, if (sel) 0xFF052E16.toInt() else Ui.SUAVE, true).apply { gravity = Gravity.CENTER; maxLines = 1 })
                 setOnClickListener { abrir(t) }
             })
         }
@@ -91,6 +92,7 @@ class AdminActivity : Activity() {
         when (t) {
             Tab.HOY, Tab.CUENTAS -> cargarResumen(silencioso)
             Tab.CAL -> cargarCalendario()
+            Tab.RETIRO -> cargarRetiro()
             Tab.MODO -> cargarModo()
         }
     }
@@ -101,7 +103,9 @@ class AdminActivity : Activity() {
         val c = this
         lista.addView(Ui.tarjeta(c, borde = Ui.ROJO).apply {
             addView(Ui.texto(c, "😕 No se pudo cargar", 17f, Ui.ROJO, true))
-            addView(Ui.texto(c, "Revisa el internet y vuelve a tocar la pestaña.\n(${t.message})", 13f, Ui.SUAVE))
+            val lento = t.message?.contains("timeout", ignoreCase = true) == true
+            addView(Ui.texto(c, (if (lento) "El servidor se demoró mucho en contestar. Tus datos están guardados." else "Revisa el internet.") +
+                " Vuelve a tocar la pestaña.\n(${t.message})", 13f, Ui.SUAVE))
         })
     }
 
@@ -153,6 +157,8 @@ class AdminActivity : Activity() {
             val r = try { Result.success(Cuenta.adminResumen(this)) } catch (t: Throwable) { Result.failure(t) }
             runOnUiThread {
                 if (isFinishing || tab != quien || viendoEventos) return@runOnUiThread
+                // Si falla una actualización automática, se deja lo que ya se veía; en 30 s se intenta otra vez.
+                if (silencioso && r.isFailure) return@runOnUiThread
                 val y = scroll.scrollY
                 limpiar()
                 r.onFailure { error(it) }
@@ -171,15 +177,18 @@ class AdminActivity : Activity() {
         val c = this
         val enLinea = cuentas.count { minutos(it.optString("ultima_vez")) in 0..3 }
 
+        val retiro = horaRetiro(cuentas)
+        val desde = if (retiro == null) "hoy" else "desde el retiro"
         val res = Ui.tarjeta(c, borde = Ui.VERDE)
-        res.addView(Ui.titulo(c, "💰 LO QUE VAN GANANDO HOY (TODOS JUNTOS)"))
+        res.addView(Ui.titulo(c, if (retiro == null) "💰 LO QUE VAN GANANDO HOY (TODOS JUNTOS)" else "💰 LO QUE VAN DESDE EL RETIRO DE LAS ${retiro.uppercase()}"))
         res.addView(Ui.texto(c, Ui.cop(cuentas.sumOf { pesos(it, "hoy") }), 40f, Ui.VERDE, true))
         res.addView(Ui.fila(c,
             Ui.cuadro(c, "🟢", "$enLinea de ${cuentas.size}", "celulares trabajando ahora", Ui.VERDE),
-            Ui.cuadro(c, "🎁", Ui.num(cuentas.sumOf { it.optDouble("cap_hoy", 0.0) }), "bolsas atrapadas hoy")))
+            Ui.cuadro(c, "🎁", Ui.num(cuentas.sumOf { it.optDouble("cap_hoy", 0.0) }), "bolsas $desde")))
         res.addView(Ui.fila(c,
-            Ui.cuadro(c, "🪙", Ui.num(cuentas.sumOf { it.optDouble("mon_hoy", 0.0) }), "monedas hoy", Ui.AMARILLO),
-            Ui.cuadro(c, "💎", Ui.num(cuentas.sumOf { it.optDouble("bc_hoy", 0.0) }, 3), "BC hoy", Ui.AZUL)))
+            Ui.cuadro(c, "🪙", Ui.num(cuentas.sumOf { it.optDouble("mon_hoy", 0.0) }), "monedas $desde", Ui.AMARILLO),
+            Ui.cuadro(c, "💎", Ui.num(cuentas.sumOf { it.optDouble("bc_hoy", 0.0) }, 3), "BC $desde", Ui.AZUL)))
+        if (retiro != null) res.addView(Ui.renglon(c, "📅", "Todo el día de hoy", Ui.cop(cuentas.sumOf { pesos(it, "dia") }), Ui.VERDE))
         res.addView(Ui.texto(c, "Desde el primer día: ${Ui.cop(cuentas.sumOf { pesos(it, "tot") })}", 14f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 10), 0, 0) })
         lista.addView(res)
         ayuda("Las monedas y los BC se pasan a pesos así: 7.000 monedas = \$2.000 y 270 BC = \$20.000. Todo lo que ves en pesos es aproximado.")
@@ -226,10 +235,95 @@ class AdminActivity : Activity() {
         lista.addView(Ui.texto(c, "Esta pestaña se actualiza sola cada 30 segundos.", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 12), 0, 0) })
     }
 
+    /** Hora del último retiro de hoy ("2:45 p. m."), o null si hoy no hubo. */
+    private fun horaRetiro(cuentas: List<JSONObject>): String? =
+        cuentas.firstOrNull()?.let { if (it.isNull("retiro")) null else hora(it.optString("retiro")) }
+
+    private val horaCorta = SimpleDateFormat("h:mm a", Locale("es", "CO")).apply { timeZone = bogota }
+    private fun hora(s: String): String? = try { horaCorta.format(iso.parse(s.replace(' ', 'T').take(19))!!) } catch (_: Throwable) { null }
+
+    // ======================= 💵 RETIRO =======================
+
+    private fun cargarRetiro(aviso: String? = null) {
+        cargando()
+        Thread {
+            val r = try { Result.success(Cuenta.adminDia(this, hoy())) } catch (t: Throwable) { Result.failure(t) }
+            runOnUiThread { if (!isFinishing && tab == Tab.RETIRO) pintarRetiro(r, aviso) }
+        }.start()
+    }
+
+    private fun pintarRetiro(r: Result<JSONObject>, aviso: String?) {
+        val c = this
+        limpiar()
+        if (aviso != null) lista.addView(Ui.tarjeta(c, 0xFF0F2A1C.toInt(), Ui.VERDE).apply { addView(Ui.texto(c, aviso, 15f, Ui.VERDE, true)) })
+        r.onFailure { error(it); return }
+        val dia = r.getOrThrow()
+        val horas = dia.optJSONArray("horas") ?: JSONArray()
+        val total = (0 until horas.length()).sumOf { i -> horas.getJSONObject(i).let { pesosMonBc(it.optDouble("mon", 0.0), it.optDouble("bc", 0.0)) } }
+        val tramos = dia.optJSONArray("tramos") ?: JSONArray()
+        val ultimo = if (tramos.length() > 0) tramos.getJSONObject(tramos.length() - 1) else null
+        val van = ultimo?.let { pesosMonBc(it.optDouble("mon", 0.0), it.optDouble("bc", 0.0)) } ?: total
+
+        val t = Ui.tarjeta(c, borde = Ui.VERDE)
+        t.addView(Ui.titulo(c, if (ultimo == null) "💵 LO QUE VAN HOY" else "💵 LO QUE VAN DESDE EL ÚLTIMO RETIRO (${hora(ultimo.optString("desde"))?.uppercase() ?: ""})"))
+        t.addView(Ui.texto(c, Ui.cop(van), 40f, Ui.VERDE, true))
+        t.addView(Ui.boton(c, "💵  Hacer retiro (empezar de 0)", Ui.VERDE, 0xFF052E16.toInt()) { confirmarRetiro(van) })
+        lista.addView(t)
+        ayuda("Al hacer un retiro, el conteo de HOY vuelve a 0 y sigue contando desde ahí. No se borra nada: en el Calendario queda el total del día, lo de antes y lo de después. Esto solo cambia las cuentas de este panel, no mueve monedas en GOSH.")
+        if (ultimo != null) lista.addView(Ui.tarjeta(c, borde = Ui.AZUL).apply {
+            addView(Ui.titulo(c, "📅 HOY COMPLETO"))
+            addView(Ui.texto(c, Ui.cop(total), 28f, Ui.VERDE, true))
+            pintarTramos(this, tramos, true)
+        })
+    }
+
+    private fun confirmarRetiro(van: Double) {
+        android.app.AlertDialog.Builder(this)
+            .setTitle("¿Hacer el retiro?")
+            .setMessage("El conteo de hoy va en ${Ui.cop(van)} y vuelve a empezar de 0.\n\nLo que ya se hizo queda guardado en el Calendario.")
+            .setPositiveButton("Sí, empezar de 0") { _, _ -> hacerRetiro() }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun hacerRetiro() {
+        cargando()
+        Thread {
+            val r = try { Result.success(Cuenta.adminRetiro(this)) } catch (t: Throwable) { Result.failure(t) }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (r.isSuccess) diaCache.clear()
+                if (tab != Tab.RETIRO) return@runOnUiThread
+                r.onSuccess { cargarRetiro("✅ Listo: el conteo de hoy empezó de 0. Lo de antes quedó guardado en el Calendario.") }
+                // Si se cortó el internet, puede que sí haya quedado: se manda a mirar antes de repetir.
+                r.onFailure { limpiar(); error(it); lista.addView(Ui.boton(this, "Ver si quedó hecho") { cargarRetiro() }) }
+            }
+        }.start()
+    }
+
+    /** Lo de antes, entre y después de los retiros de un día. */
+    private fun pintarTramos(caja: LinearLayout, tramos: JSONArray, esHoy: Boolean) {
+        val c = this
+        val n = tramos.length()
+        for (i in 0 until n) {
+            val o = tramos.getJSONObject(i)
+            val v = pesosMonBc(o.optDouble("mon", 0.0), o.optDouble("bc", 0.0))
+            val a = hora(o.optString("desde")) ?: ""; val b = hora(o.optString("hasta")) ?: ""
+            val nombre = when (i) {
+                0 -> "Antes del retiro de las $b"
+                n - 1 -> "Después del retiro de las $a" + if (esHoy) " (va corriendo)" else ""
+                else -> "Entre las $a y las $b"
+            }
+            caja.addView(Ui.renglon(c, if (i == n - 1) "🟢" else "💵", nombre, Ui.cop(v), if (i == n - 1) Ui.VERDE else Ui.AMARILLO))
+            caja.addView(Ui.texto(c, "🎁 ${o.optInt("cap")} bolsas · 🪙 ${Ui.num(o.optDouble("mon", 0.0))} monedas · 💎 ${Ui.num(o.optDouble("bc", 0.0), 3)} BC", 12f, Ui.SUAVE).apply { setPadding(Ui.dp(c, 14), Ui.dp(c, 4), 0, 0) })
+        }
+    }
+
     // ======================= 👥 CUENTAS =======================
 
     private fun pintarCuentas(cuentas: List<JSONObject>) {
         val c = this
+        val retiro = horaRetiro(cuentas)
         lista.addView(Ui.texto(c, "${cuentas.size} cuentas", 20f, Ui.TEXTO, true).apply { setPadding(0, Ui.dp(c, 10), 0, 0) })
         ayuda("🟢 verde = trabajando ahora · 🟡 amarillo = se conectó hace menos de 1 hora · ⚪ gris = apagado. Toca una cuenta para ver sus bolsas y lo que hizo.")
         for (o in cuentas) {
@@ -241,10 +335,11 @@ class AdminActivity : Activity() {
             cab.addView(Ui.texto(c, o.optString("usuario"), 19f, Ui.TEXTO, true).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
             cab.addView(Ui.texto(c, hace(m), 13f, color))
             t.addView(cab)
-            t.addView(Ui.texto(c, "Hoy: ${Ui.cop(pesos(o, "hoy"))}", 24f, Ui.VERDE, true).apply { setPadding(0, Ui.dp(c, 6), 0, 0) })
+            t.addView(Ui.texto(c, "${if (retiro == null) "Hoy" else "Desde el retiro"}: ${Ui.cop(pesos(o, "hoy"))}", 24f, Ui.VERDE, true).apply { setPadding(0, Ui.dp(c, 6), 0, 0) })
             val ph = porHora(o)
             if (ph > 0) t.addView(Ui.texto(c, "⚡ gana unos ${Ui.cop(ph)} por hora trabajando", 13f, Ui.AMARILLO))
             t.addView(Ui.texto(c, "🪙 ${Ui.num(o.optDouble("mon_hoy", 0.0))} monedas  ·  💎 ${Ui.num(o.optDouble("bc_hoy", 0.0), 3)} BC  ·  🎁 ${o.optLong("cap_hoy")} bolsas", 14f))
+            if (retiro != null) t.addView(Ui.texto(c, "Todo el día de hoy: ${Ui.cop(pesos(o, "dia"))} (${o.optLong("cap_dia")} bolsas)", 13f, Ui.VERDE))
             t.addView(Ui.texto(c, "Desde el inicio: ${Ui.cop(pesos(o, "tot"))} (${o.optLong("cap_tot")} bolsas)", 13f, Ui.SUAVE))
             t.addView(Ui.texto(c, "📱 ${o.optString("dispositivo", "")} · versión ${o.optString("version", "?")}", 12f, Ui.SUAVE))
             t.addView(Ui.texto(c, "Ver detalle  ›", 13f, Ui.AZUL, true).apply { setPadding(0, Ui.dp(c, 6), 0, 0) })
@@ -391,7 +486,7 @@ class AdminActivity : Activity() {
         val limiteS = ymd.format(Calendar.getInstance(bogota).apply { time = ymd.parse(hoyS)!!; add(Calendar.DAY_OF_MONTH, -31) }.time)
         val maxDia = dias.values.maxOfOrNull { pesosMonBc(it.optDouble("mon"), it.optDouble("bc")) } ?: 0.0
 
-        ayuda("Toca un día para ver cuánto se hizo, la gráfica por hora, la conclusión y lo que hizo cada celular. Entre más verde la casilla, más se ganó. El detalle se guarda 1 mes; los meses anteriores quedan como resumen más abajo.")
+        ayuda("Toca un día para ver cuánto se hizo, la gráfica por hora, la conclusión y lo que hizo cada celular. Entre más verde la casilla, más se ganó. El detalle se guarda 1 mes; los meses anteriores quedan como resumen más abajo. El 💵 marca los días con retiro.")
 
         val t = Ui.tarjeta(c, borde = Ui.AZUL)
         // Mes con flechas (solo entre el mes de hace 31 días y el mes actual)
@@ -442,7 +537,7 @@ class AdminActivity : Activity() {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
                 background = Ui.fondoRedondo(fondo, Ui.dp(c, 10).toFloat(), if (esHoy && !sel) Ui.AZUL else null, c)
                 layoutParams = LinearLayout.LayoutParams(0, Ui.dp(c, 54), 1f).apply { setMargins(Ui.dp(c, 2), Ui.dp(c, 2), Ui.dp(c, 2), Ui.dp(c, 2)) }
-                addView(Ui.texto(c, "$d", 15f, colorTxt, true).apply { gravity = Gravity.CENTER })
+                addView(Ui.texto(c, if ((o?.optInt("ret") ?: 0) > 0) "$d 💵" else "$d", if ((o?.optInt("ret") ?: 0) > 0) 12f else 15f, colorTxt, true).apply { gravity = Gravity.CENTER })
                 if (v > 0) addView(Ui.texto(c, corto(v), 9f, if (sel) 0xFF2A2000.toInt() else 0xFFE6FFE9.toInt()).apply { gravity = Gravity.CENTER; maxLines = 1 })
                 if (!futuro && !viejo) setOnClickListener { diaVisto = ds; pintarCalendario() }
             }
@@ -569,6 +664,11 @@ class AdminActivity : Activity() {
             return
         }
         caja.addView(Ui.texto(c, Ui.cop(total), 34f, Ui.VERDE, true))
+        val tramos = o.optJSONArray("tramos") ?: JSONArray()
+        if (tramos.length() > 1) {
+            caja.addView(Ui.texto(c, "Total de todo el día. Hubo ${if (tramos.length() == 2) "1 retiro" else "${tramos.length() - 1} retiros"}:", 13f, Ui.SUAVE))
+            pintarTramos(caja, tramos, esHoy)
+        }
         caja.addView(Ui.fila(c,
             Ui.cuadro(c, "🎁", Ui.num(hs.sumOf { it.cap }.toDouble()), "bolsas"),
             Ui.cuadro(c, "🪙", Ui.num(hs.sumOf { it.mon }), "monedas", Ui.AMARILLO),
