@@ -74,6 +74,7 @@ class BolsaService : AccessibilityService() {
         h.postDelayed(updRunnable, 20_000)
         h.postDelayed(envioRunnable, 30_000)
         h.postDelayed(capturaRunnable, 60_000)
+        h.postDelayed(latidoRunnable, 5_000)
         try { bateria.iniciar() } catch (_: Throwable) {}
         equipo.iniciar()
     }
@@ -119,6 +120,21 @@ class BolsaService : AccessibilityService() {
         })
     }
 
+    // ---------- Latido ----------
+    // La pantalla solo se revisaba cuando GOSH avisaba de un cambio. Si no avisaba (lista vacía por falta de
+    // internet, aviso encima, pantalla quieta) el bot quedaba dormido: en los registros hubo ratos de varios
+    // minutos sin hacer nada. Ahora, si lleva 4 s sin revisar, revisa. Si GOSH no está en pantalla, scan() no hace nada.
+    private var ultimoScan = 0L
+    private val latidoRunnable = object : Runnable {
+        override fun run() {
+            try {
+                if (Prefs.auto(this@BolsaService) && SystemClock.uptimeMillis() - ultimoScan > 4000 &&
+                    (getSystemService(POWER_SERVICE) as android.os.PowerManager).isInteractive) requestScan(0)
+            } catch (_: Throwable) {}
+            h.postDelayed(this, 3_000)
+        }
+    }
+
     // ---------- Actualizador ----------
     // Revisa GitHub cada 20 min. Si hay versión nueva la descarga y abre el instalador
     // cuando no está trabajando en GOSH (botón en OFF o GOSH fuera de pantalla), para no cortar una captura.
@@ -126,6 +142,7 @@ class BolsaService : AccessibilityService() {
     private var updAvisado = 0L
     private val updRunnable = object : Runnable {
         override fun run() {
+            try { Trm.actualizar(this@BolsaService) } catch (_: Throwable) {}
             try { Updater.revisar(this@BolsaService) { listo -> if (listo) h.post { intentarInstalar() } } } catch (_: Throwable) {}
             h.postDelayed(this, 10 * 60_000L)
         }
@@ -176,7 +193,7 @@ class BolsaService : AccessibilityService() {
         log("Instalador: toqué '${txt(b)}'")
     }
 
-    override fun onDestroy() { equipo.detener(); try { bateria.detener() } catch (_: Throwable) {}; log("Servicio detenido por Android"); io.shutdown(); h.removeCallbacks(updRunnable); h.removeCallbacks(instalarRunnable); h.removeCallbacks(envioRunnable); h.removeCallbacks(capturaRunnable); hideOverlay(); super.onDestroy() }
+    override fun onDestroy() { equipo.detener(); try { bateria.detener() } catch (_: Throwable) {}; log("Servicio detenido por Android"); io.shutdown(); h.removeCallbacks(updRunnable); h.removeCallbacks(instalarRunnable); h.removeCallbacks(envioRunnable); h.removeCallbacks(capturaRunnable); h.removeCallbacks(latidoRunnable); hideOverlay(); super.onDestroy() }
 
     // ---------- Botón flotante (encender / apagar) ----------
     private var overlay: TextView? = null
@@ -207,7 +224,10 @@ class BolsaService : AccessibilityService() {
         tv.setOnTouchListener { _, ev ->
             try {
             // Toque hecho por el propio bot (no por una persona): no apagar ni mover el botón.
-            if (ev.action == MotionEvent.ACTION_DOWN) { delBot = SystemClock.uptimeMillis() < botTocaHasta; downAt = SystemClock.uptimeMillis() }
+            if (ev.action == MotionEvent.ACTION_DOWN) { downAt = SystemClock.uptimeMillis()
+                // Es del bot solo si cae donde el bot acaba de tocar; si no, es una persona y la ráfaga le cede el paso.
+                delBot = downAt < botTocaHasta && botZona.contains(ev.rawX, ev.rawY)
+                if (!delBot) rafagaPausaHasta = downAt + 1000 }
             if (delBot) return@setOnTouchListener true
             when (ev.action) {
                 MotionEvent.ACTION_DOWN -> { dx = ev.rawX; dy = ev.rawY; sx = lp.x; sy = lp.y; moved = false }
@@ -222,7 +242,7 @@ class BolsaService : AccessibilityService() {
                     else {
                         Prefs.setAuto(this, !Prefs.auto(this)); paintOverlay()
                         log(if (Prefs.auto(this)) "Encendido desde el botón flotante" else "Apagado desde el botón flotante")
-                        if (Prefs.auto(this)) { reiniciar(); requestScan(50) } else intentarInstalar()
+                        if (Prefs.auto(this)) { reiniciar(); requestScan(50) } else { pararRafaga(); intentarInstalar() }
                         bateria.revisar()
                     }
                 }
@@ -239,13 +259,16 @@ class BolsaService : AccessibilityService() {
     // Ahora: mientras el bot toca, el botón ignora toques, y si el toque cae encima del botón, el botón
     // se vuelve "transparente" un momento para que el toque llegue a GOSH.
     @Volatile private var botTocaHasta = 0L
+    private val botZona = android.graphics.RectF()      // dónde está tocando el bot
     private var ovTransparenteHasta = 0L
     private fun protegerBoton(p: Path, ms: Long) {
         val ahora = SystemClock.uptimeMillis()
+        val b = android.graphics.RectF(); p.computeBounds(b, true)
+        val zona = android.graphics.RectF(b).apply { inset(-dp(24).toFloat(), -dp(24).toFloat()) }
+        if (ahora < botTocaHasta) botZona.union(zona) else botZona.set(zona)
         botTocaHasta = maxOf(botTocaHasta, ahora + ms + 400)
         val v = overlay ?: return
         val lp = v.layoutParams as? WindowManager.LayoutParams ?: return
-        val b = android.graphics.RectF(); p.computeBounds(b, true)
         val ov = android.graphics.RectF(lp.x.toFloat(), lp.y.toFloat(), (lp.x + v.width).toFloat(), (lp.y + v.height).toFloat())
         ov.inset(-dp(12).toFloat(), -dp(12).toFloat())
         val toca = android.graphics.RectF.intersects(ov, b) || ov.contains(b.left, b.top)
@@ -284,7 +307,7 @@ class BolsaService : AccessibilityService() {
                 when (pkg) {
                     GOSH -> showOverlay()
                     packageName, "com.android.systemui" -> {}
-                    else -> hideOverlay()
+                    else -> { hideOverlay(); pararRafaga() }     // otra app en pantalla: no seguir tocando
                 }
             }
             if ((pkg in instaladores || pkg.contains("packageinstaller")) && Updater.instalando()) { tocarInstalador(); return }
@@ -312,11 +335,12 @@ class BolsaService : AccessibilityService() {
     }
 
     private fun scan() {
-        if (!Prefs.auto(this)) return
+        ultimoScan = SystemClock.uptimeMillis()
+        if (!Prefs.auto(this)) { pararRafaga(); return }
         // Sin cuenta iniciada la app no trabaja (multicuentas).
         if (!Cuenta.activa(this)) { if (now0() - avisoSinCuenta > 600_000) { avisoSinCuenta = now0(); log("Sin cuenta: abre GOSH Bolsas y entra con tu usuario") }; return }
         val root = rootInActiveWindow ?: return
-        if (root.packageName?.toString() != GOSH) return
+        if (root.packageName?.toString() != GOSH) { pararRafaga(); return }
         val nodes = ArrayList<AccessibilityNodeInfo>(256)
         flatten(root, nodes)
         val now = SystemClock.uptimeMillis()
@@ -326,8 +350,10 @@ class BolsaService : AccessibilityService() {
         ultimoTick = now
 
         // ===== 1) Popup de la bolsa (GOSH es Flutter: el texto viene en desc) =====
-        val isPopup = all.contains("de la suerte") || all.contains("Lucky Drop")
-        if (isPopup) lastPopupAt = System.currentTimeMillis()
+        // (Con la ráfaga en marcha basta el título: GOSH redibuja la ventana justo al llegar a 0 y no se puede parar ahí.)
+        val textos = nodes.map { txt(it) }
+        val isPopup = Deteccion.esBolsa(textos) || (rafaga && Deteccion.hayTitulo(textos))
+        if (isPopup) { lastPopupAt = System.currentTimeMillis(); pantallaConocida() }
         // Solo el popup de resultado de GOSH: "Depositado en tu saldo…" (ganada) o "…ha sido reclamado / Sé más rápido" (perdida).
         // Antes bastaba "Felicidades" u "Obtuviste" y un mensaje del chat con esas palabras dejaba al bot trabado
         // (en el diagnóstico: 115 resultados falsos en 13 s en el live de Dorainjs).
@@ -342,7 +368,7 @@ class BolsaService : AccessibilityService() {
         if (resultado) {
             if (visTxt != lastResult) {
                 lastResult = visTxt; resultadoAt = now
-                log("RESULTADO: ${visTxt.lines().filter { it.isNotBlank() }.take(6).joinToString(" | ")}")
+                log("RESULTADO: ${Deteccion.resumenResultado(visTxt)}")
                 if (perdio && now - ultimaPerdidaAt > 4000) {
                     ultimaPerdidaAt = now
                     Stats.perdida(this)
@@ -419,8 +445,8 @@ class BolsaService : AccessibilityService() {
             if (now - lastClick > 1000) {
                 lastClick = now; marcarVisitado(lastLiveKey, now); agenda.remove(lastLiveKey)
                 performGlobalAction(GLOBAL_ACTION_BACK)
-                volviALista()
                 log("Transmisión finalizada en '$lastLiveKey', vuelvo a la lista")
+                volviALista()
             }
             requestScan(600); return
         }
@@ -429,7 +455,7 @@ class BolsaService : AccessibilityService() {
         if (isPopup && nodes.any { n -> txt(n).lines().any { recogiendoRx.matches(it.trim()) } }) {
             pararRafaga(); ultimaBolsa = now; requestScan(100); return
         }
-        if (!isPopup) { ultSecs = null; ceroAt = 0L }
+        if (!isPopup) { ultSecs = null; ceroAt = 0L; popupRaroDesde = 0L }
         if (isPopup) {
             ultimaBolsa = now; aperturasSinPopup = 0; intentoDeslizarPara = ""
             // Varias bolsas en el mismo live salen una al lado de otra: la de la derecha queda casi fuera de la
@@ -444,14 +470,16 @@ class BolsaService : AccessibilityService() {
                 .minWithOrNull(compareBy<AccessibilityNodeInfo> { if (parseSecs(txt(it)) == null) 0 else 1 }
                     .thenBy { val r = Rect(); it.getBoundsInScreen(r); r.width() * r.height() })
             if (btn != null) {
+                popupRaroDesde = 0L
                 val secs = parseSecs(txt(btn))
                 val rb = Rect(); btn.getBoundsInScreen(rb); btnX = rb.exactCenterX(); btnY = rb.exactCenterY()
                 btnNodo = btn; vioBoton = true; resultadoContado = false
+                // Ya estamos frente a la bolsa: deja de estar agendada (antes quedaba y decía "no alcancé a volver").
+                if (lastLiveKey.isNotEmpty()) agenda.keys.filter { it == lastLiveKey || mismoLive(it, lastLiveKey) }.forEach { agenda.remove(it) }
                 if (secs != null) {
                     // Momento exacto en que el contador cambia de número = ese número de segundos para llegar a 0.
                     if (secs != ultSecs) { ceroAt = now + secs * 1000L; ultSecs = secs }
                     equipo.bolsa(lastLiveKey, entrandoA, secs)
-                    if (lastLiveKey.isNotEmpty()) agenda.remove(lastLiveKey)
                     // Contador largo: mejor ir a buscar otras bolsas y volver a tiempo (ver "agenda").
                     if (debeSalirAEsperar(now, secs)) {
                         agenda[lastLiveKey] = ceroAt
@@ -459,7 +487,7 @@ class BolsaService : AccessibilityService() {
                         log("AGENDA: '$lastLiveKey' abre en ${mmss(secs)}; busco otras bolsas y vuelvo a tiempo")
                         pararRafaga(); ultSecs = null; ceroAt = 0L
                         nodes.firstOrNull { txt(it) == "Cerrar" }?.let { tap(it) }
-                        h.postDelayed({ try { if (Prefs.auto(this)) performGlobalAction(GLOBAL_ACTION_BACK) } catch (_: Throwable) {} }, 350)
+                        h.postDelayed({ try { if (Prefs.auto(this) && rootInActiveWindow?.packageName?.toString() == GOSH) performGlobalAction(GLOBAL_ACTION_BACK) } catch (_: Throwable) {} }, 350)
                         volviALista(); lastSwipe = now
                         requestScan(900); return
                     }
@@ -487,12 +515,18 @@ class BolsaService : AccessibilityService() {
                     else -> requestScan(if (secs <= 8) 100 else if (secs <= 15) 300 else 1000)
                 }
             } else {
-                if (all != lastResult) { lastResult = all; log("POPUP desconocido: ${all.replace("\n", " | ").take(300)}") }
-                // Sin conteo ni botón conocido: tocar el botón grande de la bolsa de todas formas.
-                val otro = nodes.filter { n -> val t = txt(n); n.className?.endsWith("Button") == true &&
-                        !t.startsWith("Cerrar") && !t.startsWith("Responder") && !t.startsWith("Seguir") && parseSecs(t) == null }
-                    .maxByOrNull { val r = Rect(); it.getBoundsInScreen(r); r.width() * r.height() }
-                if (otro != null && now - lastClick > 120) { lastClick = now; tocoCapturar = true; tap(otro) }
+                // Bolsa abierta sin un botón conocido (casi siempre es que GOSH aún la está dibujando). Antes se tocaba
+                // el botón más grande de la pantalla a ciegas. Ahora se espera y, si sigue igual 4 s, se cierra con la X.
+                // Al registro van solo los textos de los botones, nunca lo que dice el chat.
+                if (popupRaroDesde == 0L) popupRaroDesde = now
+                else if (now - popupRaroDesde > 4000) {
+                    popupRaroDesde = 0L; pararRafaga()
+                    val botones = nodes.filter { it.className?.endsWith("Button") == true }.map { txt(it).take(20) }.filter { it.isNotEmpty() }.take(6)
+                    log("POPUP desconocido, lo cierro. Botones: ${botones.joinToString(" | ")}")
+                    nodes.firstOrNull { txt(it) == "Cerrar" }?.let { tap(it) }
+                    doneLive = lastLiveKey.ifEmpty { entrandoA }; doneAt = now
+                    requestScan(500); return
+                }
                 requestScan(80)
             }
             return
@@ -507,9 +541,11 @@ class BolsaService : AccessibilityService() {
             // En la lista: lo que se sepa del live anterior ya no vale. Antes, al volver a un live agendado,
             // se seguía usando la hora de la primera visita y salía al instante ("SIN ICONO" con "Cargando…").
             if (enLista) lastLiveKey = ""
-            if (enLista && Prefs.saltar(this)) scanList(nodes, screen, now)
+            if (enLista) { pantallaConocida(); if (Prefs.saltar(this)) scanList(nodes, screen, now) }
+            else if (Prefs.saltar(this)) recuperar(nodes, screen, now, tabVivo, filtrosVivo)
             return
         }
+        pantallaConocida()
 
         // ===== 2) Dentro de un live =====
         val live = liveName(nodes)
@@ -539,12 +575,14 @@ class BolsaService : AccessibilityService() {
         }
         val yaHecho = live == doneLive && now - doneAt < 30000
         if (icon != null && !yaHecho) {
-            ultimaBolsa = now
+            ultimaBolsa = now; vacios.remove(live)
             if (now - lastClick > 1200) {
                 lastClick = now
                 if (++aperturasSinPopup > 4) {          // lo tocamos y no abre: no insistir
                     doneLive = live; doneAt = now; log("El ícono de bolsa no abre en '$live'")
-                } else { tap(icon); log("Abriendo bolsa en '$live'") }
+                } else { tap(icon)
+                    val cuantas = txt(icon).lines().last().trim().toIntOrNull() ?: 1
+                    log("Abriendo bolsa en '$live'" + if (cuantas > 1) " ($cuantas bolsas)" else "") }
             }
             requestScan(150)
             return
@@ -554,7 +592,9 @@ class BolsaService : AccessibilityService() {
         // solo salimos cuando pasan 5 s seguidos sin ver ninguna bolsa (puede haber 2, 3, 4… en un live).
         val desde = maxOf(liveSince, ultimaBolsa)
         // Si entramos porque la tarjeta decía "Recompensas", hay bolsa: se espera más (hasta 12 s) antes de rendirse.
-        var espera = if (ultimaBolsa == 0L && entroConEtiqueta) 12000L else 6000L
+        // Pero si ese mismo live ya nos salió vacío hace poco, basta con 7,5 s: el 98 % de los íconos sale antes.
+        val vacioReciente = vacios[live]?.let { now - it < 600_000 } == true
+        var espera = if (ultimaBolsa == 0L && entroConEtiqueta) (if (vacioReciente) 7500L else 12000L) else 6000L
         // Si toca volver a una bolsa agendada en otro live, no esperar aquí.
         val toca = agendaDebida(now)
         val esToca = toca != null && (toca == live || mismoLive(toca, live))
@@ -563,11 +603,13 @@ class BolsaService : AccessibilityService() {
         if (Prefs.saltar(this) && now - desde > espera && now - lastSwipe > 1500) {
             lastSwipe = now
             if (ultimaBolsa == 0L && entroConEtiqueta) {
-                // Para revisar a distancia: qué había arriba a la izquierda cuando no encontramos el ícono.
-                val arriba = nodes.filter { val r = Rect(); it.getBoundsInScreen(r); r.top < screen.height() * 0.4 && r.left < screen.width() * 0.4 && txt(it).isNotEmpty() }
+                if (vacios.size > 200) vacios.entries.removeAll { now - it.value > 600_000 }
+                if (espera > 0L) vacios[live] = now
+                // Para revisar a distancia: qué había arriba a la izquierda cuando no encontramos el ícono (sin lo ancho: chat y regalos).
+                val arriba = nodes.filter { val r = Rect(); it.getBoundsInScreen(r); r.top < screen.height() * 0.4 && r.left < screen.width() * 0.4 && r.width() < screen.width() * 0.5 && txt(it).isNotEmpty() }
                     .take(12).joinToString(" | ") { val r = Rect(); it.getBoundsInScreen(r); "${txt(it).replace("\n", "/").take(25)}${if (it.isClickable) "*" else ""}@${r.left},${r.top},${r.width()}" }
                 log("SIN ICONO en '$live': $arriba")
-                equipo.vacio(live)
+                if (espera > 0L) equipo.vacio(live)      // si salió por otra bolsa agendada, no sabe si estaba vacío
             }
             marcarVisitado(live, now)
             performGlobalAction(GLOBAL_ACTION_BACK)
@@ -575,6 +617,41 @@ class BolsaService : AccessibilityService() {
             log("Sin más bolsas en '$live', vuelvo a la lista")
         }
         requestScan(200)
+    }
+
+    // ---------- Recuperarse de una pantalla inesperada ----------
+    private val vacios = HashMap<String, Long>()           // live -> última vez que decía "Recompensas" y no había bolsa
+    private var raraDesde = 0L
+    private var raraPorBot = false
+    private var recuperaciones = 0
+    private val dineroRx = Regex("(?i)(retir|convertir|billetera|recargar)")
+    private fun pantallaConocida() { raraDesde = 0L; recuperaciones = 0 }
+
+    /** Ni bolsa, ni live, ni lista con lives. Con la lista EN VIVO vacía, se recarga. En otra pantalla solo se
+     *  actúa si llegó ahí el bot (no una persona usando GOSH), se espera 45 s y se intenta máximo 3 veces. */
+    private fun recuperar(nodes: List<AccessibilityNodeInfo>, screen: Rect, now: Long, tabVivo: AccessibilityNodeInfo?, filtrosVivo: Boolean) {
+        if (raraDesde == 0L) { raraDesde = now; 
+            // Solo cuenta entrar o salir de un live; si el bot solo iba deslizando la lista, fue una persona quien cambió de pantalla.
+            raraPorBot = now - maxOf(lastSwipe, lastClick, if (accion == Accion.ENTRAR) accionAt else 0L) < 6000 }
+        if (tabVivo != null && filtrosVivo) {
+            if (now - raraDesde > 15_000) {
+                raraDesde = now
+                log("La lista EN VIVO está vacía, la recargo")
+                accion = Accion.RECARGAR; accionAt = now
+                val cx = screen.width() / 2f
+                gesture(Path().apply { moveTo(cx, screen.height() * 0.3f); lineTo(cx, screen.height() * 0.8f) }, 500)
+            }
+            return
+        }
+        if (!raraPorBot || recuperaciones >= 3 || now - raraDesde < 45_000) return
+        // Retirando o convirtiendo monedas, o escribiendo: es una persona, no se toca nada.
+        if (nodes.any { it.isEditable || dineroRx.containsMatchIn(txt(it)) }) return
+        recuperaciones++; raraDesde = now
+        val botones = nodes.filter { it.className?.endsWith("Button") == true }.map { txt(it).lines().first().take(20) }.filter { it.isNotEmpty() }.take(5)
+        log("Pantalla inesperada, vuelvo a la lista. Botones: ${botones.joinToString(" | ")}")
+        lastSwipe = now
+        if (tabVivo != null) tap(tabVivo) else performGlobalAction(GLOBAL_ACTION_BACK)
+        volviALista()
     }
 
     // ---------- Agenda: bolsas con contador largo ----------
@@ -651,10 +728,14 @@ class BolsaService : AccessibilityService() {
     private var ceroAt = 0L
     private var rafaga = false
     private var rafagaHasta = 0L
+    private var rafagaPausaHasta = 0L
+    private var popupRaroDesde = 0L
     private val rafagaRunnable = object : Runnable {
         override fun run() {
             if (!rafaga) return
+            if (!Prefs.auto(this@BolsaService)) { pararRafaga(); return }     // se apagó: ni un toque más
             val now = SystemClock.uptimeMillis()
+            if (now < rafagaPausaHasta) { h.postDelayed(this, 35); return }   // una persona está tocando el botón ON/OFF
             if (now > rafagaHasta || btnX <= 0f) { pararRafaga(); return }
             try { gesture(Path().apply { moveTo(btnX, btnY) }, 1) } catch (_: Throwable) {}
             // Además, cada 3 toques, el clic directo de accesibilidad sobre el botón (llega sin pasar por la pantalla).
@@ -692,7 +773,7 @@ class BolsaService : AccessibilityService() {
     /** Deja todo listo para empezar de cero (al encender desde el botón flotante). */
     private fun reiniciar() {
         accion = Accion.NADA; claveAntes = ""; pasosSubiendo = 0; finIntentos = 0; agenda.clear(); aliasTarjeta.clear(); llamadas.clear()
-        capturarDesde = 0L; lastResult = ""; lastLiveKey = ""; intentosEntrar.clear(); deslizadas = 0; ultimoTick = 0L; vistosDesdeRecarga.clear()
+        capturarDesde = 0L; lastResult = ""; lastLiveKey = ""; intentosEntrar.clear(); deslizadas = 0; ultimoTick = 0L; vistosDesdeRecarga.clear(); vacios.clear(); pantallaConocida()
     }
 
     // ===== 3) Lista "EN VIVO" =====

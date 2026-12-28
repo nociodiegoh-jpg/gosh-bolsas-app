@@ -49,11 +49,12 @@ class AdminActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         window.statusBarColor = Ui.FONDO
+        Trm.actualizar(this)
         val c = this
         val raiz = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.FONDO) }
         val cab = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(c, 16), Ui.dp(c, 34), Ui.dp(c, 16), Ui.dp(c, 4)) }
         cab.addView(Ui.texto(c, "👑 Panel del jefe", 24f, Ui.TEXTO, true))
-        cab.addView(Ui.texto(c, "Todo lo que hacen tus celulares, explicado fácil.", 13f, Ui.SUAVE))
+        cab.addView(Ui.texto(c, "Todo lo que hacen tus celulares, explicado fácil.\n💵 Los pesos ya tienen descontado el 10 % del retiro.", 13f, Ui.SUAVE))
         raiz.addView(cab)
         pestanas = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; setPadding(Ui.dp(c, 10), Ui.dp(c, 6), Ui.dp(c, 10), Ui.dp(c, 4)) }
         raiz.addView(pestanas)
@@ -125,9 +126,10 @@ class AdminActivity : Activity() {
     // ======================= Datos de las cuentas =======================
 
     private fun pesos(o: JSONObject, cuando: String) =
-        o.optDouble("mon_$cuando", 0.0) * Stats.COP_POR_MONEDA + o.optDouble("bc_$cuando", 0.0) * Stats.COP_POR_BC
+        pesosMonBc(o.optDouble("mon_$cuando", 0.0), o.optDouble("bc_$cuando", 0.0))
 
-    private fun pesosMonBc(mon: Double, bc: Double) = mon * Stats.COP_POR_MONEDA + bc * Stats.COP_POR_BC
+    /** ÚNICO lugar del panel donde se pasa a pesos y se descuenta el 10 % del retiro (así nunca se descuenta dos veces). */
+    private fun pesosMonBc(mon: Double, bc: Double) = (mon * Stats.COP_POR_MONEDA + bc * Stats.COP_POR_BC) * Stats.NETO_RETIRO
 
     /** Pesos por hora que gana una cuenta mientras trabaja (últimas 3 h; si no, lo de hoy; si no, todo). */
     private fun porHora(o: JSONObject): Double {
@@ -191,7 +193,7 @@ class AdminActivity : Activity() {
         if (retiro != null) res.addView(Ui.renglon(c, "📅", "Todo el día de hoy", Ui.cop(cuentas.sumOf { pesos(it, "dia") }), Ui.VERDE))
         res.addView(Ui.texto(c, "Desde el primer día: ${Ui.cop(cuentas.sumOf { pesos(it, "tot") })}", 14f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 10), 0, 0) })
         lista.addView(res)
-        ayuda("Las monedas y los BC se pasan a pesos así: 7.000 monedas = \$2.000 y 270 BC = \$20.000. Todo lo que ves en pesos es aproximado.")
+        ayuda("Todos los pesos de este panel ya tienen descontado el 10 % que cobran al retirar: es más o menos lo que te llega. 7.000 monedas = \$2.000 y 1 BC = ${Ui.cop(Stats.COP_POR_BC)} antes del descuento (0,0311 dólares, con el dólar a ${Ui.cop(Trm.pesos)}).")
 
         // Estimación: tiene en cuenta cuánto tiempo trabaja cada una de verdad.
         val trabajando = cuentas.filter { minutos(it.optString("ultima_vez")) in 0L..10L }
@@ -371,7 +373,7 @@ class AdminActivity : Activity() {
                         if (o.optString("tipo") == "captura") {
                             val bc = o.optString("moneda") == "bc"
                             val cant = o.optDouble("cantidad", 0.0)
-                            val p = cant * (if (bc) Stats.COP_POR_BC else Stats.COP_POR_MONEDA)
+                            val p = if (bc) pesosMonBc(0.0, cant) else pesosMonBc(cant, 0.0)
                             capt.addView(Ui.texto(c, (if (bc) "💎 ${Ui.num(cant, 3)} BC" else "🪙 ${Ui.num(cant)} monedas") + "  ≈ ${Ui.cop(p)}", 15f, if (bc) Ui.AZUL else Ui.AMARILLO, true))
                             capt.addView(Ui.texto(c, t, 12f, Ui.SUAVE)); n++
                         } else sbReg.append(t).append("  ").append(o.optString("texto")).append('\n')
