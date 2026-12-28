@@ -15,6 +15,17 @@ object Deteccion {
 
     fun hayTitulo(textos: List<String>) = textos.any { t -> t.lines().any { titulo.matches(it.trim()) } }
 
+    /** Varias bolsas en un live: ¿conviene pasar a la de al lado? true = derecha, false = izquierda, null = quedarse.
+     *  @param visible segundos de la bolsa a la vista; otras: (segundos, está a la derecha) de las que asoman
+     *  @param faltaAgendada segundos para la bolsa por la que volvimos a este live, si volvimos por una */
+    fun otraPagina(visible: Int, otras: List<Pair<Int, Boolean>>, faltaAgendada: Int?, hayMasALaDerecha: Boolean): Boolean? {
+        if (visible <= 5) return null                                  // ya casi abre: no moverse
+        val antes = otras.filter { it.first < visible - 1 }.minByOrNull { it.first }
+        if (antes != null) return antes.second
+        if (faltaAgendada != null && faltaAgendada >= -2 && visible > faltaAgendada + 8 && hayMasALaDerecha) return true
+        return null
+    }
+
     /** Del resultado solo se anota lo que escribe GOSH (premio o aviso), nunca nombres ni mensajes del chat. */
     fun resumenResultado(texto: String): String {
         val r = texto.lines().map { it.trim() }.dropWhile { !it.startsWith("Obtuviste") && !it.startsWith("¡Buena suerte") }
