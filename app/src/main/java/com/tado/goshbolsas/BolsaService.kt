@@ -486,6 +486,8 @@ class BolsaService : AccessibilityService() {
                     val otras = candidatos.filter { it !== btn && !enVista(it, screen) }.mapNotNull { n ->
                         val s = parseSecs(txt(n)) ?: if (txt(n).contains("Capturar")) 0 else null
                         val r = Rect(); n.getBoundsInScreen(r); s?.let { it to (r.centerX() > screen.centerX()) } }
+                    // Los demás celulares también se enteran de las bolsas de al lado, cada una con su hora.
+                    otras.forEach { if (it.first > 0) equipo.bolsa(lastLiveKey, entrandoA, it.first, if (iconoLive == lastLiveKey) iconoCuantas else 1) }
                     val hora = agenda.entries.firstOrNull { it.key == lastLiveKey || mismoLive(it.key, lastLiveKey) }?.value
                     val adelante = Deteccion.otraPagina(secs, otras, hora?.let { ((it - now) / 1000).toInt() }, pasador(nodes, true) != null)
                     if (adelante != null) {
@@ -501,7 +503,7 @@ class BolsaService : AccessibilityService() {
                 if (secs != null) {
                     // Momento exacto en que el contador cambia de número = ese número de segundos para llegar a 0.
                     if (secs != ultSecs) { ceroAt = now + secs * 1000L; ultSecs = secs }
-                    equipo.bolsa(lastLiveKey, entrandoA, secs)
+                    equipo.bolsa(lastLiveKey, entrandoA, secs, if (iconoLive == lastLiveKey) iconoCuantas else 1)
                     // Contador largo: mejor ir a buscar otras bolsas y volver a tiempo (ver "agenda").
                     if (debeSalirAEsperar(now, secs)) {
                         agenda[lastLiveKey] = ceroAt
@@ -605,6 +607,7 @@ class BolsaService : AccessibilityService() {
                     doneLive = live; doneAt = now; log("El ícono de bolsa no abre en '$live'")
                 } else { tap(icon)
                     val cuantas = txt(icon).lines().last().trim().toIntOrNull() ?: 1
+                    iconoLive = live; iconoCuantas = cuantas
                     log("Abriendo bolsa en '$live'" + if (cuantas > 1) " ($cuantas bolsas)" else "") }
             }
             requestScan(150)
@@ -697,6 +700,7 @@ class BolsaService : AccessibilityService() {
     // ---------- Celulares en equipo ----------
     // Una llamada de otro celular entra en la agenda como si este hubiera visto la bolsa: va por el mismo camino
     // de siempre (volver 40 s antes). Con el sistema apagado nada de esto se usa.
+    private var iconoLive = ""; private var iconoCuantas = 1      // cuántas bolsas mostraba el ícono de este live
     private val llamadas = HashMap<String, Long>()         // live al que lo llamaron -> hora en que abre
     private val equipo by lazy { Equipo(this, h, { log(it) },
         trabajando = { Prefs.auto(this) && Prefs.saltar(this) && System.currentTimeMillis() - lastGoshEvent < 30_000 },

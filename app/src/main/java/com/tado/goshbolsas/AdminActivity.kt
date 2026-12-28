@@ -543,7 +543,7 @@ class AdminActivity : Activity() {
                 addView(Ui.texto(c, if (j == null) "No disponible" else if (on) "Prendido" else "Apagado", 13f, if (on) Ui.VERDE else Ui.SUAVE, on))
             }, LinearLayout.LayoutParams(0, -2, 1f))
         })
-        t.addView(Ui.texto(c, "Cada celular les avisa a los demás dónde hay bolsa y cuánto falta. Los que están libres van a la que más deja, y si hay varias a la vez se reparten.", 14f).apply { setPadding(0, Ui.dp(c, 12), 0, 0) })
+        t.addView(Ui.texto(c, "Cada celular les avisa a los demás dónde hay bolsa y cuánto falta. Si hay bolsas en muchos lives se reparten; si un live tiene muchas, llama a más.", 14f).apply { setPadding(0, Ui.dp(c, 12), 0, 0) })
         if (j == null) {
             t.addView(Ui.nota(c, "No se pudo consultar: ${r.exceptionOrNull()?.message ?: "sin conexión"}. Los celulares siguen trabajando como siempre.", Icono.ALERTA, Ui.AMARILLO))
             t.addView(Ui.boton(c, "Volver a intentar") { pedirEquipo(caja, null) })
@@ -551,14 +551,16 @@ class AdminActivity : Activity() {
             if (on) {
                 val ajuste = when (j.optInt("nivel")) {
                     0 -> "no está llamando a nadie, porque llamar rendía menos que buscar solo. En un rato vuelve a probar"
-                    1 -> "llama hasta 2 celulares a cada bolsa"
-                    2 -> "llama hasta 4 celulares a cada bolsa"
+                    1 -> "llama hasta 2 celulares por cada bolsa"
+                    2 -> "llama hasta 4 celulares por cada bolsa"
                     else -> "llama a todos los que estén libres"
                 }
+                fun n(k: String, uno: String, varios: String) = j.optInt(k).let { "$it " + if (it == 1) uno else varios }
+                t.addView(Ui.nota(c, "En este momento: ${n("bolsas", "bolsa conocida", "bolsas conocidas")} en ${n("lives", "live", "lives")} y ${n("celulares", "celular conectado", "celulares conectados")}.", Icono.BOLSA, Ui.NARANJA))
                 t.addView(Ui.fila(c,
                     Ui.cuadro(c, Icono.ENVIAR, Ui.num(j.optInt("llamadas").toDouble()), "llamadas en 24 h", Ui.AZUL),
                     Ui.cuadro(c, Icono.BOLSA, Ui.num(j.optInt("ganadas").toDouble()), "bolsas ganadas así", Ui.NARANJA)))
-                t.addView(Ui.nota(c, "Ajuste automático: ahora $ajuste.", Icono.MODO, Ui.VERDE))
+                t.addView(Ui.nota(c, "Ajuste automático cada 10 minutos: ahora $ajuste.", Icono.MODO, Ui.VERDE))
             } else t.addView(Ui.texto(c, "Apagado, cada celular busca por su cuenta, como siempre.", 13f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
             t.addView(Ui.boton(c, if (on) "Apagar" else "Prender en todos", if (on) Ui.REALCE else Ui.AMARILLO, if (on) Ui.TEXTO else Ui.TINTA) { pedirEquipo(caja, !on) })
             t.addView(Ui.nota(c, "El cambio llega a todos en unos 2 minutos.", Icono.RELOJ))

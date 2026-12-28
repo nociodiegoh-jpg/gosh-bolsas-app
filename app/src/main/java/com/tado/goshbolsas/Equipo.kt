@@ -31,7 +31,7 @@ class Equipo(
     private val hechos = ArrayList<Hecho>()
     private var enviando = false
     private var ultimaRespuesta = 0L
-    private val avisadas = HashMap<String, Long>()        // live -> hora en que abre, para avisar una sola vez
+    private val avisadas = ArrayList<Triple<String, Long, Int>>()   // (live, hora en que abre, cuántas hay) ya avisadas
     private val miVacio = HashMap<String, Long>()         // lives que ESTE celular encontró sin bolsa
     private val vacios = HashMap<String, Long>()          // lives que otros encontraron sin bolsa -> hasta cuándo saltarlos
 
@@ -52,15 +52,15 @@ class Equipo(
         h.removeCallbacks(turno); h.postDelayed(turno, 300)      // que los demás lo sepan ya
     }
 
-    /** Se ve una bolsa con contador. Se avisa una sola vez por bolsa. */
-    fun bolsa(live: String, tarjeta: String, segundos: Int) {
+    /** Se ve una bolsa con contador. Se avisa una sola vez por bolsa. @param cuantas el número del ícono: bolsas que hay en ese live */
+    fun bolsa(live: String, tarjeta: String, segundos: Int, cuantas: Int) {
         if (!activo || live.isEmpty()) return
         val k = clave(live); val abre = SystemClock.uptimeMillis() + segundos * 1000L
         miVacio.remove(k); vacios.remove(k)
-        if (avisadas[k]?.let { Math.abs(it - abre) < 8_000 } == true) return
-        if (avisadas.size > 200) avisadas.clear()
-        avisadas[k] = abre
-        anotar(JSONObject().put("t", "bolsa").put("live", live).put("tarjeta", tarjeta).put("en", segundos))
+        if (avisadas.any { it.first == k && Math.abs(it.second - abre) < 5_000 && it.third >= cuantas }) return
+        avisadas.removeAll { it.second < SystemClock.uptimeMillis() - 10_000 }
+        avisadas.add(Triple(k, abre, cuantas))
+        anotar(JSONObject().put("t", "bolsa").put("live", live).put("tarjeta", tarjeta).put("en", segundos).put("n", cuantas))
     }
 
     /** Se entró por la etiqueta "Recompensas" y no había ninguna bolsa. */
