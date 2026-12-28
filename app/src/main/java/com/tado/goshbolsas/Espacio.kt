@@ -22,7 +22,8 @@ class Espacio(private val c: Context, private val log: (String) -> Unit) {
     private var limpiadoAt = 0L
     @Volatile private var trabajando = false
 
-    /** Lo que Android está dispuesto a borrar en cachés. Android guarda una reserva, así que puede haber algo más. */
+    /** borrable = solo la caché que pasa de la reserva de Android, no toda la que hay. La reserva va del 2 % del celular
+     *  (casi lleno) al 10 % (con 20 % libre o más): en uno de 107 GB, hasta 10,7 GB de caché pueden salir como 0. */
     private class Medida(val total: Long, val libre: Long, val borrable: Long, val pedible: Long)
 
     private fun medir(): Medida {
@@ -46,8 +47,8 @@ class Espacio(private val c: Context, private val log: (String) -> Unit) {
                 val poco = m.libre < m.total / 5
                 if (anotadoAt == 0L || ahora - anotadoAt > SEIS_HORAS) {
                     anotadoAt = ahora
-                    log("ESPACIO: libres ${gb(m.libre)} de ${gb(m.total)} GB; caché que Android puede borrar ${gb(m.borrable)} GB; GOSH Bolsas ocupa ${propio() / MB} MB")
-                    if (poco && m.borrable < 300 * MB) log("ESPACIO: queda poco y casi nada es caché; hay que mirar los datos de GOSH u otras apps")
+                    log("ESPACIO: libres ${gb(m.libre)} de ${gb(m.total)} GB; caché por encima de la reserva de Android ${gb(m.borrable)} GB; GOSH Bolsas ocupa ${propio() / MB} MB")
+                    if (poco && m.borrable < 300 * MB) log("ESPACIO: queda poco y Android no presta más caché; puede haber varios GB en su reserva. Mirar GOSH en Ajustes")
                 }
                 if (poco && momentoLibre && m.borrable >= 300 * MB && (limpiadoAt == 0L || ahora - limpiadoAt > SEIS_HORAS) && Build.VERSION.SDK_INT >= 26) {
                     limpiadoAt = ahora
