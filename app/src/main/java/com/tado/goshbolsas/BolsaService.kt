@@ -77,6 +77,7 @@ class BolsaService : AccessibilityService() {
         h.postDelayed(latidoRunnable, 5_000)
         try { bateria.iniciar() } catch (_: Throwable) {}
         equipo.iniciar()
+        h.postDelayed(espacioRunnable, 90_000)
     }
 
     // Envía capturas y registro de la cuenta al servidor cada 2 minutos.
@@ -118,6 +119,18 @@ class BolsaService : AccessibilityService() {
             }
             override fun onFailure(code: Int) {}
         })
+    }
+
+    // ---------- Almacenamiento ----------
+    // Cada 30 min. No se limpia con una bolsa abierta, ni si alguna abre en menos de 25 s; entonces se intenta al minuto.
+    private val espacio by lazy { Espacio(this) { log(it) } }
+    private val espacioRunnable = object : Runnable {
+        override fun run() {
+            val now = SystemClock.uptimeMillis()
+            val libre = System.currentTimeMillis() - lastPopupAt > 5_000 && (agenda.values + ceroAt).none { it - now in -5_000..25_000 }
+            try { espacio.revisar(libre) } catch (_: Throwable) {}
+            h.postDelayed(this, if (libre) 30 * 60_000L else 60_000L)
+        }
     }
 
     // ---------- Latido ----------
@@ -193,7 +206,7 @@ class BolsaService : AccessibilityService() {
         log("Instalador: toqué '${txt(b)}'")
     }
 
-    override fun onDestroy() { equipo.detener(); try { bateria.detener() } catch (_: Throwable) {}; log("Servicio detenido por Android"); io.shutdown(); h.removeCallbacks(updRunnable); h.removeCallbacks(instalarRunnable); h.removeCallbacks(envioRunnable); h.removeCallbacks(capturaRunnable); h.removeCallbacks(latidoRunnable); hideOverlay(); super.onDestroy() }
+    override fun onDestroy() { equipo.detener(); try { bateria.detener() } catch (_: Throwable) {}; log("Servicio detenido por Android"); io.shutdown(); h.removeCallbacks(updRunnable); h.removeCallbacks(instalarRunnable); h.removeCallbacks(envioRunnable); h.removeCallbacks(capturaRunnable); h.removeCallbacks(latidoRunnable); h.removeCallbacks(espacioRunnable); hideOverlay(); super.onDestroy() }
 
     // ---------- Botón flotante (encender / apagar) ----------
     private var overlay: TextView? = null

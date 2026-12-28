@@ -66,6 +66,11 @@ class MainActivity : Activity() {
             try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName"))) }
             catch (_: Throwable) { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
         })
+        aj.addView(Ui.boton(c, Icono.ALERTA, "Liberar espacio de GOSH") {
+            Toast.makeText(c, "Entra a Almacenamiento y toca Borrar caché. No toques Borrar datos.", Toast.LENGTH_LONG).show()
+            try { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${BolsaService.GOSH}"))) }
+            catch (_: Throwable) { Toast.makeText(c, "No pude abrir los ajustes de GOSH", Toast.LENGTH_LONG).show() }
+        })
         aj.addView(Ui.boton(c, Icono.ENVIAR, "Enviar diagnóstico") { share() })
         aj.addView(Ui.boton(c, Icono.IMAGEN, "Enviar capturas de diagnóstico") { compartirCapturas() })
         l.addView(aj)

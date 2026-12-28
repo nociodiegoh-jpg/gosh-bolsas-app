@@ -89,6 +89,9 @@ object Updater {
         apk(c).delete()
     }
 
+    /** Borra el instalador de una versión que ya está puesta (se quedaba guardado para siempre). */
+    fun borrarInstalado(c: Context) { if (!trabajando && !pendiente(c)) apk(c).delete() }
+
     fun puedeInstalar(c: Context) = Build.VERSION.SDK_INT < 26 || c.packageManager.canRequestPackageInstalls()
 
     /** Abre el permiso "Instalar apps desconocidas" para esta app. */
