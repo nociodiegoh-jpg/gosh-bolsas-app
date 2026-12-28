@@ -21,18 +21,28 @@ class MainActivity : Activity() {
     private lateinit var upd: TextView
     private lateinit var saludo: TextView
     private lateinit var btnAdmin: View
+    private var copAntes = -1.0      // lo que mostraba el aro antes de repintarse
+
+    override fun attachBaseContext(b: android.content.Context) = super.attachBaseContext(Ui.ajustar(b))
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         if (!Cuenta.activa(this)) { startActivity(Intent(this, CuentaActivity::class.java)); finish(); return }
-        window.statusBarColor = Ui.FONDO
+        window.statusBarColor = Ui.FONDO; window.navigationBarColor = Ui.FONDO
+        Trm.actualizar(this)
         val c = this
         val l = Ui.pantalla(c)
 
-        l.addView(Ui.texto(c, "💰 GOSH Bolsas", 26f, Ui.TEXTO, true))
-        saludo = Ui.texto(c, "", 14f, Ui.SUAVE)
-        l.addView(saludo)
-        btnAdmin = Ui.boton(c, "👥  Ver todas las cuentas (administrador)", Ui.AZUL, 0xFF06202E.toInt()) {
+        saludo = Ui.texto(c, "", 13f, Ui.SUAVE)
+        l.addView(LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(Logo(c, 58))
+            addView(LinearLayout(c).apply {
+                orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(c, 12), 0, 0, 0)
+                addView(Ui.texto(c, "GOSH Bolsas", 24f, Ui.TEXTO, true)); addView(saludo)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+        btnAdmin = Ui.boton(c, Icono.CELULAR, "Abrir el panel del jefe", Ui.AMARILLO, Ui.TINTA) {
             startActivity(Intent(c, AdminActivity::class.java))
         }
         l.addView(btnAdmin)
@@ -43,7 +53,7 @@ class MainActivity : Activity() {
 
         // Ajustes
         val aj = Ui.tarjeta(c)
-        aj.addView(Ui.titulo(c, "AJUSTES"))
+        aj.addView(Ui.titulo(c, Icono.MODO, "Ajustes", Ui.MORADO))
         swAuto = sw("Atrapar bolsas automáticamente", Prefs.auto(c)) { Prefs.setAuto(c, it); pintar() }
         aj.addView(swAuto)
         aj.addView(sw("Buscar bolsas en la lista EN VIVO", Prefs.saltar(c)) { Prefs.setSaltar(c, it) })
@@ -52,31 +62,36 @@ class MainActivity : Activity() {
         aj.addView(sw("Actualizarse sola (sin preguntar)", Prefs.autoUpdate(c)) { Prefs.setAutoUpdate(c, it) })
         aj.addView(sw("Modo diagnóstico (solo si te lo piden)", Prefs.diag(c)) { Prefs.setDiag(c, it) })
         aj.addView(sw("Capturas de pantalla para diagnóstico (cada 5 min, máx. 250)", Prefs.capturas(c)) { Prefs.setCapturas(c, it) })
-        aj.addView(Ui.boton(c, "🔋  Quitar ahorro de batería") {
+        aj.addView(Ui.boton(c, Icono.BATERIA, "Quitar ahorro de batería") {
             try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName"))) }
             catch (_: Throwable) { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
         })
-        aj.addView(Ui.boton(c, "📤  Enviar diagnóstico") { share() })
-        aj.addView(Ui.boton(c, "🖼️  Enviar capturas de diagnóstico") { compartirCapturas() })
+        aj.addView(Ui.boton(c, Icono.ALERTA, "Liberar espacio de GOSH") {
+            Toast.makeText(c, "Entra a Almacenamiento y toca Borrar caché. No toques Borrar datos.", Toast.LENGTH_LONG).show()
+            try { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${BolsaService.GOSH}"))) }
+            catch (_: Throwable) { Toast.makeText(c, "No pude abrir los ajustes de GOSH", Toast.LENGTH_LONG).show() }
+        })
+        aj.addView(Ui.boton(c, Icono.ENVIAR, "Enviar diagnóstico") { share() })
+        aj.addView(Ui.boton(c, Icono.IMAGEN, "Enviar capturas de diagnóstico") { compartirCapturas() })
         l.addView(aj)
 
         // Actualización
         val ac = Ui.tarjeta(c)
-        ac.addView(Ui.titulo(c, "ACTUALIZACIÓN"))
+        ac.addView(Ui.titulo(c, Icono.ACTUALIZAR, "Actualización", Ui.AZUL))
         upd = Ui.texto(c, "", 14f, Ui.SUAVE); ac.addView(upd)
-        ac.addView(Ui.boton(c, "🔄  Buscar actualización") { revisarUpd(true) })
+        ac.addView(Ui.boton(c, Icono.ACTUALIZAR, "Buscar actualización") { revisarUpd(true) })
         l.addView(ac)
 
         // Cuenta
         val cu = Ui.tarjeta(c)
-        cu.addView(Ui.titulo(c, "MI CUENTA"))
+        cu.addView(Ui.titulo(c, Icono.PERSONA, "Mi cuenta", Ui.NARANJA))
         cu.addView(Ui.boton(c, "Reiniciar mi contador de ganancias (mantén presionado)") {
             Toast.makeText(c, "Mantén presionado para reiniciar", Toast.LENGTH_SHORT).show()
         }.apply { setOnLongClickListener { Stats.borrar(c); pintar(); true } })
         cu.addView(Ui.boton(c, "Cerrar sesión") {
             Cuenta.salir(c); startActivity(Intent(c, CuentaActivity::class.java)); finish()
         })
-        cu.addView(Ui.boton(c, "Borrar mi cuenta y mis datos (mantén presionado)", 0xFF3A1D1D.toInt(), 0xFFFCA5A5.toInt()) {
+        cu.addView(Ui.boton(c, "Borrar mi cuenta y mis datos (mantén presionado)", 0xFF4A1745.toInt(), 0xFFFFB3C6.toInt()) {
             Toast.makeText(c, "Mantén presionado para borrar tu cuenta", Toast.LENGTH_SHORT).show()
         }.apply {
             setOnLongClickListener {
@@ -123,58 +138,62 @@ class MainActivity : Activity() {
 
     private fun pintar() {
         val c = this
-        saludo.text = "Hola, ${Cuenta.usuario(c)} · versión ${versionName()}"
+        saludo.text = "Hola, ${Cuenta.usuario(c)}. Versión ${versionName()}"
         btnAdmin.visibility = if (Cuenta.esAdmin(c)) View.VISIBLE else View.GONE
 
         // ----- Estado -----
         estado.removeAllViews()
         val on = servicioActivo(); val auto = Prefs.auto(c)
-        val icono: String; val frase: String; val color: Int; val ayuda: String
+        val icono: Icono; val frase: String; val color: Int; val ayuda: String
         when {
-            on && servicioCaido() -> { icono = "⚠️"; frase = "Android la marcó como \"No funciona\""; color = Ui.ROJO; ayuda = "Toca el botón, entra a GOSH Bolsas, apágala y vuélvela a prender." }
-            !on -> { icono = "⚠️"; frase = "Falta activar la app"; color = Ui.NARANJA; ayuda = "Toca el botón de abajo, busca GOSH Bolsas y actívala." }
-            !auto -> { icono = "⏸️"; frase = "Apagada"; color = Ui.SUAVE; ayuda = "Préndela con el interruptor de Ajustes o con el botón redondo dentro de GOSH." }
-            else -> { icono = "✅"; frase = "Lista para atrapar bolsas"; color = Ui.VERDE; ayuda = "Abre GOSH en la pestaña EN VIVO y déjala trabajando." }
+            on && servicioCaido() -> { icono = Icono.ALERTA; frase = "Android la marcó como \"No funciona\""; color = Ui.ROJO; ayuda = "Toca el botón, entra a GOSH Bolsas, apágala y vuélvela a prender." }
+            !on -> { icono = Icono.ALERTA; frase = "Falta activar la app"; color = Ui.NARANJA; ayuda = "Toca el botón de abajo, busca GOSH Bolsas y actívala." }
+            !auto -> { icono = Icono.PAUSA; frase = "Apagada"; color = Ui.SUAVE; ayuda = "Préndela con el interruptor de Ajustes o con el botón redondo dentro de GOSH." }
+            else -> { icono = Icono.RAYO; frase = "Lista para atrapar bolsas"; color = Ui.VERDE; ayuda = "Abre GOSH en la pestaña EN VIVO y déjala trabajando." }
         }
-        estado.background = Ui.fondoRedondo(Ui.TARJETA, Ui.dp(c, 18).toFloat(), color, c)
-        estado.addView(Ui.texto(c, "$icono  $frase", 20f, color, true))
-        estado.addView(Ui.texto(c, ayuda, 14f, Ui.SUAVE))
-        if (!on || servicioCaido()) estado.addView(Ui.boton(c, if (on) "Arreglar en Accesibilidad" else "Activar GOSH Bolsas", Ui.NARANJA, 0xFF2A1200.toInt()) {
+        estado.addView(LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(Ui.ficha(c, icono, color, 48))
+            addView(LinearLayout(c).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(Ui.texto(c, frase, 17f, Ui.TEXTO, true)); addView(Ui.texto(c, ayuda, 13f, Ui.SUAVE))
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+        if (!on || servicioCaido()) estado.addView(Ui.boton(c, if (on) "Arreglar en Accesibilidad" else "Activar GOSH Bolsas", Ui.NARANJA, Ui.TINTA) {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
 
         // ----- Ganancias -----
         val r = Stats.resumen(c)
         ganancias.removeAllViews()
-        ganancias.addView(Ui.titulo(c, "HOY GANASTE"))
-        ganancias.addView(Ui.texto(c, Ui.cop(r.copHoy), 40f, Ui.VERDE, true))
-        ganancias.addView(Ui.texto(c, "pesos colombianos, aproximado", 13f, Ui.SUAVE))
+        val pr = Stats.proyeccion(c)
+        val hayMeta = pr.horas >= 0.25 && pr.dia > 0
+        // El aro se llena según lo que gana en un día normal. Solo se anima cuando el número cambió.
+        val nueva = copAntes < 0 || r.copHoy - copAntes >= 1
+        ganancias.addView(Aro(c, "Hoy ganaste", r.copHoy, pr.dia,
+            if (hayMeta) "${Math.round(r.copHoy * 100 / pr.dia)} % de un día normal" else "aproximado, en pesos", copAntes.coerceIn(0.0, r.copHoy), nueva))
+        copAntes = r.copHoy
         ganancias.addView(Ui.fila(c,
-            Ui.cuadro(c, "🪙", Ui.num(r.monHoy), "monedas", Ui.AMARILLO),
-            Ui.cuadro(c, "💎", Ui.num(r.bcHoy, 3), "BC", Ui.AZUL),
-            Ui.cuadro(c, "🎁", Ui.num(r.capHoy.toDouble()), "bolsas")))
+            Ui.cuadro(c, Icono.BOLSA, Ui.num(r.capHoy.toDouble()), "bolsas", Ui.NARANJA),
+            Ui.cuadro(c, Icono.MONEDA, Ui.num(r.monHoy), "monedas", Ui.AMARILLO),
+            Ui.cuadro(c, Icono.GEMA, Ui.num(r.bcHoy, 3), "BC", Ui.AZUL)))
         val intentos = r.capHoy + r.perdidasHoy
-        if (intentos > 0) ganancias.addView(Ui.texto(c, "🎯 Efectividad hoy: ${r.capHoy} de $intentos bolsas (${Math.round(r.capHoy * 100.0 / intentos)} %)", 13f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
-        ganancias.addView(Ui.espacio(c, 14))
-        ganancias.addView(Ui.titulo(c, "DESDE QUE EMPEZASTE"))
-        ganancias.addView(Ui.texto(c, Ui.cop(r.copTot), 24f, Ui.TEXTO, true))
-        ganancias.addView(Ui.texto(c, "🪙 ${Ui.num(r.monTot)} monedas  ·  💎 ${Ui.num(r.bcTot, 3)} BC  ·  🎁 ${Ui.num(r.capTot.toDouble())} bolsas", 13f, Ui.SUAVE))
+        if (intentos > 0) ganancias.addView(Ui.renglon(c, Icono.PUNTERIA, "Atrapó ${r.capHoy} de $intentos bolsas", "${Math.round(r.capHoy * 100.0 / intentos)} %", Ui.TEXTO, Ui.AZUL))
+        ganancias.addView(Ui.renglon(c, Icono.COPA, "Desde que empezaste", Ui.cop(r.copTot)))
+        ganancias.addView(Ui.texto(c, "${Ui.num(r.capTot.toDouble())} bolsas, ${Ui.num(r.monTot)} monedas y ${Ui.num(r.bcTot, 3)} BC en total. Los pesos son aproximados.", 12.5f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 10), 0, 0) })
 
         // ----- Estimado (tiene en cuenta el tiempo que de verdad trabaja) -----
+        if (!nueva && estimado.childCount > 0) return      // sin cambios no se vuelve a armar (así tampoco se pierde el toque)
         estimado.removeAllViews()
-        estimado.addView(Ui.titulo(c, "¿CUÁNTO PUEDES GANAR?"))
-        val pr = Stats.proyeccion(c)
+        estimado.addView(Ui.titulo(c, Icono.SUBE, "¿Cuánto puedes ganar?", Ui.VERDE))
         if (pr.horas >= 0.25 && pr.copPorHora > 0) {
-            estimado.addView(Ui.texto(c, "Gana unos ${Ui.cop(pr.copPorHora)} por cada hora que trabaja.", 15f))
-            estimado.addView(Ui.texto(c, "En los últimos días trabaja en promedio ${Ui.num(pr.horasPorDia, 1)} h al día. Si sigue igual:", 14f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
-            estimado.addView(Ui.renglon(c, "☀️", "Al día", Ui.cop(pr.dia), Ui.VERDE))
-            estimado.addView(Ui.renglon(c, "🗓️", "A la semana", Ui.cop(pr.semana), Ui.VERDE))
-            estimado.addView(Ui.renglon(c, "📅", "Al mes", Ui.cop(pr.mes), Ui.VERDE))
-            estimado.addView(Ui.renglon(c, "🏆", "Al año", Ui.cop(pr.anio), Ui.VERDE))
-            estimado.addView(Ui.texto(c, "Si trabajara 24 h al día: ${Ui.cop(pr.copPorHora * 24)} al día · ${Ui.cop(pr.copPorHora * 24 * 30)} al mes", 13f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
-            estimado.addView(Ui.texto(c, "Calculado con ${Ui.num(pr.horas, 1)} horas de trabajo en ${Ui.num(pr.dias, 1)} días. Mientras más trabaje, más exacto.", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 10), 0, 0) })
+            estimado.addView(Ui.proyeccion(c, pr.dia, pr.copPorHora * 24, "Si trabajara 24 horas sin parar", true))
+            estimado.addView(Ui.fila(c,
+                Ui.cuadro(c, Icono.RAYO, Ui.cop(pr.copPorHora), "por cada hora", Ui.AMARILLO),
+                Ui.cuadro(c, Icono.RELOJ, "${Ui.num(pr.horasPorDia, 1)} h", "trabaja al día", Ui.AZUL)).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = Ui.dp(c, 16) })
+            estimado.addView(Ui.nota(c, "Calculado con ${Ui.num(pr.horas, 1)} horas de trabajo en ${Ui.num(pr.dias, 1)} ${if (pr.dias < 1.05) "día" else "días"}. Mientras más trabaje, más exacto."))
         } else estimado.addView(Ui.texto(c, "Déjala trabajar al menos 15 minutos y aquí te digo cuánto puedes ganar al día, la semana, el mes y el año.", 15f, Ui.SUAVE))
-        estimado.addView(Ui.texto(c, "💡 7.000 monedas = \$2.000 · 1 BC = ${Ui.num(Stats.MONEDAS_POR_BC, 2)} monedas", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
+        estimado.addView(Ui.nota(c, "7.000 monedas = \$2.000 y 1 BC = ${Ui.cop(Stats.COP_POR_BC)} (dólar a ${Ui.cop(Trm.pesos)})", Icono.MONEDA))
     }
 
     private fun revisarUpd(manual: Boolean) {
@@ -184,8 +203,9 @@ class MainActivity : Activity() {
             upd.text = "Tienes la versión ${versionName()}. ${Updater.ultimoEstado}"
             if (listo) {
                 if (!Updater.puedeInstalar(this)) {
-                    upd.append("\nDale permiso a GOSH Bolsas para instalar apps y vuelve aquí.")
-                    Updater.pedirPermiso(this)
+                    // Los Ajustes se abren solo si la persona toca el botón: antes se abrían cada vez que se entraba a la app.
+                    if (manual) { upd.append("\nDale permiso a GOSH Bolsas para instalar apps y vuelve aquí."); Updater.pedirPermiso(this) }
+                    else upd.append("\nFalta el permiso para instalarla: toca \"Buscar actualización\" y actívalo.")
                 } else if (manual || System.currentTimeMillis() - Updater.ultimoAviso > 10 * 60_000) {
                     if (!(Prefs.autoUpdate(this) && Updater.instalarSolo(this))) Updater.instalar(this)
                 }
@@ -195,7 +215,10 @@ class MainActivity : Activity() {
     }
 
     private fun sw(t: String, v: Boolean, f: (Boolean) -> Unit) = Switch(this).apply {
-        text = t; isChecked = v; textSize = 16f; setTextColor(Ui.TEXTO)
+        text = t; isChecked = v; textSize = 14.5f; setTextColor(Ui.TEXTO); typeface = Ui.letra(this@MainActivity)
+        val est = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        thumbTintList = android.content.res.ColorStateList(est, intArrayOf(Ui.AMARILLO, Ui.SUAVE))
+        trackTintList = android.content.res.ColorStateList(est, intArrayOf(Ui.AMARILLO, Ui.SUAVE))
         setPadding(0, Ui.dp(this@MainActivity, 10), 0, Ui.dp(this@MainActivity, 10))
         setOnCheckedChangeListener { _, ch -> f(ch) }
     }

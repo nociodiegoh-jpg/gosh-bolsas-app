@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Versión de un solo color para los íconos con tema de Android 13 o más. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M54 23.40 A30.6 30.6 0 1 1 28.93 36.45" android:strokeColor="#FFFFFF" android:strokeWidth="4.4" android:strokeLineCap="round" />
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.8" android:scaleY="0.8" android:rotation="-7">
+    <path android:pathData="M47.2 45.5 C40 50.5 34 58.5 34 66.5 C34 74 39 77.5 46.5 77.5 H61.5 C69 77.5 74 74 74 66.5 C74 58.5 68 50.5 60.8 45.5 Z M57.6 48.6 L45.2 64 H52.4 L49.6 75.2 L62.8 58.8 H55.4 Z" android:fillColor="#FFFFFF" android:fillType="evenOdd" />
+    <path android:pathData="M47.6 40 L42.2 31 C44.6 28.6 47.4 32 50 30.2 C52.2 28.7 55.8 28.7 58 30.2 C60.6 32 63.4 28.6 65.8 31 L60.4 40 Z" android:fillColor="#FFFFFF" />
+    <path android:pathData="M47 40.6 H61 A2.3 2.3 0 0 1 61 45.2 H47 A2.3 2.3 0 0 1 47 40.6 Z" android:fillColor="#FFFFFF" />
+    </group>
+</vector>

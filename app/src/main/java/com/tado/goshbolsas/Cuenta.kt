@@ -75,6 +75,9 @@ object Cuenta {
     /** Modo de todos los celulares. Con modo = null solo lo consulta. Devuelve {modo, cambiado}. */
     fun adminModo(c: Context, modo: String?) = JSONObject(rpc("admin_modo",
         JSONObject().put("p_token", token(c)).apply { if (modo != null) put("p_modo", modo) }))
+    /** Celulares en equipo: prender, apagar o (con null) consultar. Devuelve {activo, cambiado, nivel, llamadas, ganadas}. */
+    fun adminEquipo(c: Context, activo: Boolean?) = JSONObject(rpc("admin_equipo",
+        JSONObject().put("p_token", token(c)).apply { if (activo != null) put("p_activo", activo) }))
     /** Todo lo de un día (fecha "yyyy-MM-dd"): por hora, por cuenta y totales. */
     fun adminDia(c: Context, fecha: String) =
         JSONObject(rpc("admin_dia", JSONObject().put("p_token", token(c)).put("p_fecha", fecha)))

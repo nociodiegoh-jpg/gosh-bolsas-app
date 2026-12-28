@@ -13,10 +13,19 @@ class InstalarReceiver : BroadcastReceiver() {
                 @Suppress("DEPRECATION")
                 val confirmar = i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
                 Updater.instalandoDesde = System.currentTimeMillis()
-                try { c.startActivity(confirmar.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Throwable) {}
+                anotar(c, "Instalación: Android pide confirmar")
+                try { c.startActivity(confirmar.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (t: Throwable) { anotar(c, "Instalación: no pude abrir la ventana ($t)") }
             }
             PackageInstaller.STATUS_SUCCESS -> Updater.ultimoEstado = "Actualizada"
-            else -> { Updater.instalandoDesde = 0; Updater.ultimoEstado = "La instalación falló: ${i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}" }
+            else -> {
+                val codigo = i.getIntExtra(PackageInstaller.EXTRA_STATUS, -999); val motivo = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+                Updater.instalandoDesde = 0; Updater.ultimoEstado = "La instalación falló: $motivo"
+                anotar(c, "Instalación falló ($codigo): $motivo")
+                if (codigo == PackageInstaller.STATUS_FAILURE_INVALID) Updater.descartar(c)
+            }
         }
     }
+
+    /** Queda en el registro que ve el administrador: antes no se sabía por qué fallaba una actualización. */
+    private fun anotar(c: Context, m: String) { val app = c.applicationContext; Thread { Cuenta.encolar(app, "log", m) }.start() }
 }

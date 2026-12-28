@@ -1,7 +1,6 @@
 package com.tado.goshbolsas
 
 import android.app.Activity
-import android.graphics.Typeface
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -17,11 +16,11 @@ import java.util.TimeZone
 
 /**
  * Panel del administrador, en 5 pestañas:
- *  🏠 Hoy        lo que van ganando hoy, cuánto se puede ganar y la gráfica de hoy.
- *  📅 Calendario elegir un día del último mes y ver todo de ese día; y el resumen de cada mes.
- *  👥 Cuentas    cada celular, cuánto lleva y lo que ha hecho.
- *  💵 Retiro     pone en 0 el conteo de hoy sin borrar nada (el calendario guarda el día completo).
- *  ⚙️ Modo       medio o completo, para todos los celulares a la vez.
+ *  Hoy        lo que van ganando hoy, cuánto se puede ganar y la gráfica de hoy.
+ *  Calendario elegir un día del último mes y ver todo de ese día; y el resumen de cada mes.
+ *  Cuentas    cada celular, cuánto lleva y lo que ha hecho.
+ *  Retiro     pone en 0 el conteo de hoy sin borrar nada (el calendario guarda el día completo).
+ *  Modo       medio o completo, para todos los celulares a la vez.
  */
 class AdminActivity : Activity() {
     private lateinit var lista: LinearLayout
@@ -31,9 +30,13 @@ class AdminActivity : Activity() {
     private val bogota: TimeZone = TimeZone.getTimeZone("America/Bogota")
     private val ymd = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = bogota }
 
-    private enum class Tab(val icono: String, val nombre: String) { HOY("🏠", "Hoy"), CAL("📅", "Calendario"), CUENTAS("👥", "Cuentas"), RETIRO("💵", "Retiro"), MODO("⚙️", "Modo") }
+    private enum class Tab(val icono: Icono, val nombre: String) {
+        HOY(Icono.HOY, "Hoy"), CAL(Icono.CALENDARIO, "Calendario"), CUENTAS(Icono.CELULAR, "Cuentas"), RETIRO(Icono.BILLETE, "Retiro"), MODO(Icono.MODO, "Modo")
+    }
     private var tab = Tab.HOY
     private var viendoEventos = false
+    private var quieto = false          // en las actualizaciones automáticas nada se vuelve a animar
+    private var hoyAntes = -1.0         // lo que mostraba el aro antes de actualizarse
 
     // Las pestañas Hoy y Cuentas se refrescan solas cada 30 s.
     private val h = android.os.Handler(android.os.Looper.getMainLooper())
@@ -46,20 +49,28 @@ class AdminActivity : Activity() {
     override fun onResume() { super.onResume(); h.postDelayed(refresco, 30_000) }
     override fun onPause() { h.removeCallbacks(refresco); super.onPause() }
 
+    override fun attachBaseContext(b: android.content.Context) = super.attachBaseContext(Ui.ajustar(b))
+
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        window.statusBarColor = Ui.FONDO
+        window.statusBarColor = Ui.FONDO; window.navigationBarColor = Ui.TARJETA
+        Trm.actualizar(this)
         val c = this
         val raiz = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.FONDO) }
-        val cab = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(c, 16), Ui.dp(c, 34), Ui.dp(c, 16), Ui.dp(c, 4)) }
-        cab.addView(Ui.texto(c, "👑 Panel del jefe", 24f, Ui.TEXTO, true))
-        cab.addView(Ui.texto(c, "Todo lo que hacen tus celulares, explicado fácil.", 13f, Ui.SUAVE))
+        val cab = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(Ui.dp(c, 16), Ui.dp(c, 12), Ui.dp(c, 16), Ui.dp(c, 8)) }
+        cab.addView(Logo(c, 46))
+        cab.addView(LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(c, 12), 0, 0, 0)
+            addView(Ui.texto(c, "Panel del jefe", 21f, Ui.TEXTO, true))
+            addView(Ui.texto(c, "Con el 10 % del retiro ya descontado.", 12f, Ui.SUAVE))
+        }, LinearLayout.LayoutParams(0, -2, 1f))
         raiz.addView(cab)
-        pestanas = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; setPadding(Ui.dp(c, 10), Ui.dp(c, 6), Ui.dp(c, 10), Ui.dp(c, 4)) }
-        raiz.addView(pestanas)
-        lista = Ui.pantalla(c).apply { setPadding(Ui.dp(c, 16), Ui.dp(c, 4), Ui.dp(c, 16), Ui.dp(c, 32)) }
-        scroll = ScrollView(c).apply { setBackgroundColor(Ui.FONDO); addView(lista) }
+        lista = Ui.pantalla(c).apply { setPadding(Ui.dp(c, 16), 0, Ui.dp(c, 16), Ui.dp(c, 28)) }
+        scroll = ScrollView(c).apply { setBackgroundColor(Ui.FONDO); isVerticalScrollBarEnabled = false; addView(lista) }
         raiz.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        // Las pestañas van abajo, al alcance del pulgar.
+        pestanas = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Ui.TARJETA); setPadding(Ui.dp(c, 6), Ui.dp(c, 6), Ui.dp(c, 6), Ui.dp(c, 6)) }
+        raiz.addView(pestanas)
         setContentView(raiz)
         abrir(Tab.HOY)
     }
@@ -76,19 +87,24 @@ class AdminActivity : Activity() {
             val sel = t == tab
             pestanas.addView(LinearLayout(c).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                background = Ui.fondoRedondo(if (sel) Ui.VERDE else 0xFF1B2128.toInt(), Ui.dp(c, 14).toFloat())
-                setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 8))
-                layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = Ui.dp(c, 2); marginEnd = Ui.dp(c, 2) }
-                addView(Ui.texto(c, t.icono, 20f).apply { gravity = Gravity.CENTER })
-                addView(Ui.texto(c, t.nombre, 10.5f, if (sel) 0xFF052E16.toInt() else Ui.SUAVE, true).apply { gravity = Gravity.CENTER; maxLines = 1 })
+                background = Ui.tocable(0, Ui.dp(c, 14).toFloat())
+                setPadding(0, Ui.dp(c, 4), 0, Ui.dp(c, 4)); isSelected = sel
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                addView(LinearLayout(c).apply {
+                    gravity = Gravity.CENTER
+                    if (sel) background = Ui.fondoRedondo(Ui.AMARILLO, Ui.dp(c, 15).toFloat())
+                    addView(Ui.icono(c, t.icono, 21, if (sel) Ui.TINTA else Ui.SUAVE))
+                }, LinearLayout.LayoutParams(Ui.dp(c, 52), Ui.dp(c, 30)))
+                addView(Ui.texto(c, t.nombre, if (Ui.angosta(c)) 9.5f else 11f, if (sel) Ui.TEXTO else Ui.SUAVE, sel).apply { gravity = Gravity.CENTER; maxLines = 1; setPadding(0, Ui.dp(c, 3), 0, 0) })
                 setOnClickListener { abrir(t) }
             })
         }
     }
 
     private fun abrir(t: Tab, silencioso: Boolean = false) {
-        tab = t; viendoEventos = false
-        pintarPestanas()
+        if (t != tab || !silencioso) pestanas.removeAllViews()
+        tab = t; viendoEventos = false; quieto = silencioso
+        if (pestanas.childCount == 0) pintarPestanas()
         when (t) {
             Tab.HOY, Tab.CUENTAS -> cargarResumen(silencioso)
             Tab.CAL -> cargarCalendario()
@@ -98,36 +114,38 @@ class AdminActivity : Activity() {
     }
 
     private fun limpiar() = lista.removeAllViews()
-    private fun cargando() { limpiar(); lista.addView(Ui.texto(this, "Cargando…", 15f, Ui.SUAVE).apply { setPadding(0, Ui.dp(this@AdminActivity, 16), 0, 0) }) }
+    private fun cargando() {
+        limpiar()
+        lista.addView(Ui.texto(this, "Cargando…", 15f, Ui.SUAVE).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(this@AdminActivity, 48), 0, 0) })
+    }
     private fun error(t: Throwable) {
         val c = this
         lista.addView(Ui.tarjeta(c, borde = Ui.ROJO).apply {
-            addView(Ui.texto(c, "😕 No se pudo cargar", 17f, Ui.ROJO, true))
+            addView(Ui.titulo(c, Icono.ALERTA, "No se pudo cargar", Ui.ROJO))
             val lento = t.message?.contains("timeout", ignoreCase = true) == true
             addView(Ui.texto(c, (if (lento) "El servidor se demoró mucho en contestar. Tus datos están guardados." else "Revisa el internet.") +
-                " Vuelve a tocar la pestaña.\n(${t.message})", 13f, Ui.SUAVE))
+                " Vuelve a tocar la pestaña.\n(${t.message})", 13f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
         })
     }
 
-    /** Recuadro de ayuda: un "¿qué es esto?" corto, en palabras sencillas. */
-    private fun ayuda(s: String) {
+    private fun exito(s: String) {
         val c = this
-        lista.addView(LinearLayout(c).apply {
-            orientation = LinearLayout.HORIZONTAL
-            background = Ui.fondoRedondo(0xFF15202B.toInt(), Ui.dp(c, 14).toFloat())
-            setPadding(Ui.dp(c, 14), Ui.dp(c, 10), Ui.dp(c, 14), Ui.dp(c, 10))
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(c, 10) }
-            addView(Ui.texto(c, "💡", 18f).apply { setPadding(0, 0, Ui.dp(c, 10), 0) })
-            addView(Ui.texto(c, s, 13f, 0xFFB9D7F0.toInt()).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
-        })
+        lista.addView(Ui.tarjeta(c, 0xFF14403F.toInt()).apply { addView(Ui.conIcono(Ui.texto(c, s, 14f, Ui.TEXTO), Icono.LISTO, Ui.VERDE, 22, 12)) })
     }
+
+    /** El mismo color en todo el panel: verde trabajando, amarillo hace menos de 1 hora, gris apagado. */
+    private fun colorEstado(m: Long) = if (m in 0L..3L) Ui.VERDE else if (m in 0L..60L) Ui.AMARILLO else 0xFF75689F.toInt()
+
+    /** Una explicación corta, en palabras sencillas. */
+    private fun ayuda(s: String) { lista.addView(Ui.nota(this, s)) }
 
     // ======================= Datos de las cuentas =======================
 
     private fun pesos(o: JSONObject, cuando: String) =
-        o.optDouble("mon_$cuando", 0.0) * Stats.COP_POR_MONEDA + o.optDouble("bc_$cuando", 0.0) * Stats.COP_POR_BC
+        pesosMonBc(o.optDouble("mon_$cuando", 0.0), o.optDouble("bc_$cuando", 0.0))
 
-    private fun pesosMonBc(mon: Double, bc: Double) = mon * Stats.COP_POR_MONEDA + bc * Stats.COP_POR_BC
+    /** ÚNICO lugar del panel donde se pasa a pesos y se descuenta el 10 % del retiro (así nunca se descuenta dos veces). */
+    private fun pesosMonBc(mon: Double, bc: Double) = (mon * Stats.COP_POR_MONEDA + bc * Stats.COP_POR_BC) * Stats.NETO_RETIRO
 
     /** Pesos por hora que gana una cuenta mientras trabaja (últimas 3 h; si no, lo de hoy; si no, todo). */
     private fun porHora(o: JSONObject): Double {
@@ -171,27 +189,12 @@ class AdminActivity : Activity() {
         }.start()
     }
 
-    // ======================= 🏠 HOY =======================
+    // ======================= HOY =======================
 
     private fun pintarHoy(cuentas: List<JSONObject>) {
         val c = this
-        val enLinea = cuentas.count { minutos(it.optString("ultima_vez")) in 0..3 }
-
-        val retiro = horaRetiro(cuentas)
-        val desde = if (retiro == null) "hoy" else "desde el retiro"
-        val res = Ui.tarjeta(c, borde = Ui.VERDE)
-        res.addView(Ui.titulo(c, if (retiro == null) "💰 LO QUE VAN GANANDO HOY (TODOS JUNTOS)" else "💰 LO QUE VAN DESDE EL RETIRO DE LAS ${retiro.uppercase()}"))
-        res.addView(Ui.texto(c, Ui.cop(cuentas.sumOf { pesos(it, "hoy") }), 40f, Ui.VERDE, true))
-        res.addView(Ui.fila(c,
-            Ui.cuadro(c, "🟢", "$enLinea de ${cuentas.size}", "celulares trabajando ahora", Ui.VERDE),
-            Ui.cuadro(c, "🎁", Ui.num(cuentas.sumOf { it.optDouble("cap_hoy", 0.0) }), "bolsas $desde")))
-        res.addView(Ui.fila(c,
-            Ui.cuadro(c, "🪙", Ui.num(cuentas.sumOf { it.optDouble("mon_hoy", 0.0) }), "monedas $desde", Ui.AMARILLO),
-            Ui.cuadro(c, "💎", Ui.num(cuentas.sumOf { it.optDouble("bc_hoy", 0.0) }, 3), "BC $desde", Ui.AZUL)))
-        if (retiro != null) res.addView(Ui.renglon(c, "📅", "Todo el día de hoy", Ui.cop(cuentas.sumOf { pesos(it, "dia") }), Ui.VERDE))
-        res.addView(Ui.texto(c, "Desde el primer día: ${Ui.cop(cuentas.sumOf { pesos(it, "tot") })}", 14f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 10), 0, 0) })
-        lista.addView(res)
-        ayuda("Las monedas y los BC se pasan a pesos así: 7.000 monedas = \$2.000 y 270 BC = \$20.000. Todo lo que ves en pesos es aproximado.")
+        val estados = cuentas.map { minutos(it.optString("ultima_vez")) }
+        val enLinea = estados.count { it in 0L..3L }
 
         // Estimación: tiene en cuenta cuánto tiempo trabaja cada una de verdad.
         val trabajando = cuentas.filter { minutos(it.optString("ultima_vez")) in 0L..10L }
@@ -201,38 +204,88 @@ class AdminActivity : Activity() {
         val alDia = con7.sumOf { pesos(it, "7d") / it.optDouble("dias_7d", 1.0).coerceAtLeast(1.0) }
         val horasDia = if (con7.isEmpty()) 0.0 else con7.sumOf { it.optDouble("h_7d", 0.0) / it.optDouble("dias_7d", 1.0).coerceAtLeast(1.0) } / con7.size
         val porHoraTrab = con7.sumOf { pesos(it, "7d") } / con7.sumOf { it.optDouble("h_7d", 0.0) }.coerceAtLeast(0.01)
-        val est = Ui.tarjeta(c, borde = Ui.AMARILLO)
-        est.addView(Ui.titulo(c, "📈 ¿CUÁNTO SE PUEDE GANAR?"))
+
+        // ----- El aro: cuánto van y cuánto falta para un día normal -----
+        val retiro = horaRetiro(cuentas)
+        val van = cuentas.sumOf { pesos(it, "hoy") }
+        val delDia = if (retiro == null) van else cuentas.sumOf { pesos(it, "dia") }
+        val res = Ui.tarjeta(c)
+        val porc = if (alDia > 0) Math.round(delDia * 100 / alDia) else 0
+        val antes = if (quieto && hoyAntes in 0.0..van) hoyAntes else -1.0
+        res.addView(Aro(c, if (retiro == null) "Hoy llevan" else "Desde el retiro de las $retiro", van, if (retiro == null) alDia else delDia, when {
+            retiro != null -> "de ${Ui.cop(delDia)} en todo el día"
+            alDia <= 0 -> "entre todos los celulares"
+            porc >= 100 -> "¡$porc % de un día normal!"
+            else -> "$porc % de un día normal"
+        }, maxOf(antes, 0.0), !quieto || (antes >= 0 && van - antes >= 1)))
+        if (antes >= 0 && van - antes >= 1) res.addView(Ui.texto(c, "+ ${Ui.cop(van - antes)} recién llegados", 14f, Ui.VERDE, true).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(c, 2), 0, Ui.dp(c, 4)) })
+        hoyAntes = van
+        val desde = if (retiro == null) "hoy" else "desde el retiro"
+        res.addView(Ui.fila(c,
+            Ui.cuadro(c, Icono.BOLSA, Ui.num(cuentas.sumOf { it.optDouble("cap_hoy", 0.0) }), "bolsas", Ui.NARANJA),
+            Ui.cuadro(c, Icono.MONEDA, Ui.num(cuentas.sumOf { it.optDouble("mon_hoy", 0.0) }), "monedas", Ui.AMARILLO),
+            Ui.cuadro(c, Icono.GEMA, Ui.num(cuentas.sumOf { it.optDouble("bc_hoy", 0.0) }, 2), "BC", Ui.AZUL)))
+        if (retiro != null) res.addView(Ui.texto(c, "Bolsas, monedas y BC contados $desde.", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
+        res.addView(Ui.renglon(c, Icono.COPA, "Desde el primer día", Ui.cop(cuentas.sumOf { pesos(it, "tot") })))
+        lista.addView(res)
+
+        // ----- Celulares: uno dibujado por cada cuenta -----
+        val cel = Ui.tarjeta(c)
+        cel.addView(Ui.titulo(c, "$enLinea de ${cuentas.size} celulares trabajando"))
+        cel.addView(Celulares(c, estados.sorted().sortedBy { if (it in 0L..3L) 0 else if (it in 0L..60L) 1 else 2 }.map { colorEstado(it) }.toIntArray(), !quieto))
+        val poco = estados.count { it in 4L..60L }; val off = cuentas.size - enLinea - poco
+        cel.addView(LinearLayout(c).apply {
+            orientation = if (Ui.angosta(c)) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL; setPadding(0, Ui.dp(c, 12), 0, 0)
+            fun clave(col: Int, s: String) = addView(LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL; addView(Ui.punto(c, col)); addView(Ui.texto(c, s, 12f, Ui.SUAVE).apply { setPadding(0, 0, Ui.dp(c, 14), 0) }) })
+            clave(Ui.VERDE, "$enLinea ahora"); clave(Ui.AMARILLO, "$poco hace poco"); clave(colorEstado(-1), "$off apagados")
+        })
+        if (ritmoAhora > 0) cel.addView(Ui.renglon(c, Icono.RAYO, "Ahora mismo ganan, por hora", Ui.cop(ritmoAhora)))
+        // Quién va ganando más.
+        val mejores = cuentas.filter { pesos(it, "hoy") > 0 }.take(3)
+        if (mejores.isNotEmpty()) {
+            cel.addView(Ui.titulo(c, "Los que más llevan $desde").apply { textSize = 14f; setPadding(0, Ui.dp(c, 18), 0, 0) })
+            val tope = pesos(mejores[0], "hoy")
+            mejores.forEach { cel.addView(barraNombre(it.optString("usuario"), Ui.cop(pesos(it, "hoy")), pesos(it, "hoy") / tope, Ui.AMARILLO)) }
+        }
+        cel.addView(Ui.boton(c, Icono.CELULAR, "Ver cada celular") { abrir(Tab.CUENTAS) })
+        lista.addView(cel)
+
+        // ----- Gráfica de hoy -----
+        val caja = Ui.tarjeta(c)
+        lista.addView(caja)
+        cargarDia(caja, hoy(), conCuentas = false)
+
+        // ----- Cuánto se puede ganar -----
+        val est = Ui.tarjeta(c)
+        est.addView(Ui.titulo(c, Icono.SUBE, "¿Cuánto se puede ganar?", Ui.VERDE))
         if (ritmoTodas <= 0.0 && alDia <= 0.0) {
-            est.addView(Ui.texto(c, "Cuando los celulares lleven un rato trabajando, aquí sale cuánto ganan al día, la semana, el mes y el año.", 15f, Ui.SUAVE))
+            est.addView(Ui.texto(c, "Cuando los celulares lleven un rato trabajando, aquí sale cuánto ganan al día, la semana, el mes y el año.", 14f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
         } else {
-            if (trabajando.isNotEmpty()) {
-                est.addView(Ui.texto(c, "Ahora mismo ${trabajando.size} ${if (trabajando.size == 1) "celular está" else "celulares están"} trabajando y entre todos ganan", 15f))
-                est.addView(Ui.texto(c, "${Ui.cop(ritmoAhora)} por hora", 30f, Ui.AMARILLO, true))
-            }
-            if (alDia > 0) {
-                est.addView(Ui.texto(c, "Cada celular gana unos ${Ui.cop(porHoraTrab)} por cada hora que trabaja, y trabaja unas ${Ui.num(horasDia, 1)} h al día. Si siguen así, entre todos:", 14f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
-                est.addView(Ui.renglon(c, "☀️", "Al día", Ui.cop(alDia), Ui.VERDE))
-                est.addView(Ui.renglon(c, "🗓️", "A la semana", Ui.cop(alDia * 7), Ui.VERDE))
-                est.addView(Ui.renglon(c, "📅", "Al mes", Ui.cop(alDia * 30), Ui.VERDE))
-                est.addView(Ui.renglon(c, "🏆", "Al año", Ui.cop(alDia * 365), Ui.VERDE))
-            }
-            if (ritmoTodas > 0) {
-                est.addView(Ui.texto(c, "Y si los ${cuentas.size} celulares trabajaran las 24 horas sin parar:", 14f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 12), 0, 0) })
-                est.addView(Ui.renglon(c, "☀️", "Al día", Ui.cop(ritmoTodas * 24)))
-                est.addView(Ui.renglon(c, "📅", "Al mes", Ui.cop(ritmoTodas * 24 * 30)))
-                est.addView(Ui.renglon(c, "🏆", "Al año", Ui.cop(ritmoTodas * 24 * 365)))
-            }
-            est.addView(Ui.texto(c, "Se calcula con lo que ganó cada celular y las horas que de verdad trabajó en los últimos 7 días.", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 10), 0, 0) })
+            est.addView(Ui.proyeccion(c, alDia, ritmoTodas * 24, "Si los ${cuentas.size} trabajaran 24 horas sin parar", !quieto))
+            if (alDia > 0) est.addView(Ui.fila(c,
+                Ui.cuadro(c, Icono.RAYO, Ui.cop(porHoraTrab), "por hora, cada celular", Ui.AMARILLO),
+                Ui.cuadro(c, Icono.RELOJ, "${Ui.num(horasDia, 1)} h", "trabaja al día cada uno", Ui.AZUL)).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = Ui.dp(c, 16) })
+            est.addView(Ui.nota(c, "Se calcula con lo que ganó cada celular y las horas que de verdad trabajó en los últimos 7 días."))
         }
         lista.addView(est)
 
-        // Gráfica de hoy
-        val caja = Ui.tarjeta(c, borde = Ui.AZUL)
-        lista.addView(caja)
-        cargarDia(caja, hoy(), conCuentas = false)
-        lista.addView(Ui.boton(c, "📅  Ver otros días en el Calendario", Ui.AZUL, 0xFF06202E.toInt()) { abrir(Tab.CAL) })
-        lista.addView(Ui.texto(c, "Esta pestaña se actualiza sola cada 30 segundos.", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 12), 0, 0) })
+        lista.addView(Ui.boton(c, Icono.CALENDARIO, "Ver otros días en el Calendario") { abrir(Tab.CAL) })
+        ayuda("Todos los pesos de este panel ya tienen descontado el 10 % que cobran al retirar: es más o menos lo que te llega. 7.000 monedas = \$2.000 y 1 BC = ${Ui.cop(Stats.COP_POR_BC)} antes del descuento (0,0311 dólares, con el dólar a ${Ui.cop(Trm.pesos)}).")
+        lista.addView(Ui.nota(c, "Actualizado a las ${horaCorta.format(java.util.Date()).trimEnd('.')}. Se actualiza solo cada 30 segundos.", Icono.ACTUALIZAR))
+    }
+
+    /** Nombre, valor y una barra para comparar de un vistazo. */
+    private fun barraNombre(nombre: String, valor: String, parte: Double, color: Int): View {
+        val c = this
+        return LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(0, Ui.dp(c, 10), 0, 0)
+            addView(LinearLayout(c).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(Ui.texto(c, nombre, 14f, Ui.TEXTO).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = Ui.dp(c, 8) } })
+                addView(Ui.texto(c, valor, 14f, Ui.TEXTO, true))
+            })
+            addView(Barra(c, parte.toFloat(), color, !quieto, 8).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = Ui.dp(c, 5) })
+        }
     }
 
     /** Hora del último retiro de hoy ("2:45 p. m."), o null si hoy no hubo. */
@@ -242,7 +295,7 @@ class AdminActivity : Activity() {
     private val horaCorta = SimpleDateFormat("h:mm a", Locale("es", "CO")).apply { timeZone = bogota }
     private fun hora(s: String): String? = try { horaCorta.format(iso.parse(s.replace(' ', 'T').take(19))!!) } catch (_: Throwable) { null }
 
-    // ======================= 💵 RETIRO =======================
+    // ======================= RETIRO =======================
 
     private fun cargarRetiro(aviso: String? = null) {
         cargando()
@@ -255,7 +308,7 @@ class AdminActivity : Activity() {
     private fun pintarRetiro(r: Result<JSONObject>, aviso: String?) {
         val c = this
         limpiar()
-        if (aviso != null) lista.addView(Ui.tarjeta(c, 0xFF0F2A1C.toInt(), Ui.VERDE).apply { addView(Ui.texto(c, aviso, 15f, Ui.VERDE, true)) })
+        if (aviso != null) exito(aviso)
         r.onFailure { error(it); return }
         val dia = r.getOrThrow()
         val horas = dia.optJSONArray("horas") ?: JSONArray()
@@ -264,17 +317,17 @@ class AdminActivity : Activity() {
         val ultimo = if (tramos.length() > 0) tramos.getJSONObject(tramos.length() - 1) else null
         val van = ultimo?.let { pesosMonBc(it.optDouble("mon", 0.0), it.optDouble("bc", 0.0)) } ?: total
 
-        val t = Ui.tarjeta(c, borde = Ui.VERDE)
-        t.addView(Ui.titulo(c, if (ultimo == null) "💵 LO QUE VAN HOY" else "💵 LO QUE VAN DESDE EL ÚLTIMO RETIRO (${hora(ultimo.optString("desde"))?.uppercase() ?: ""})"))
-        t.addView(Ui.texto(c, Ui.cop(van), 40f, Ui.VERDE, true))
-        t.addView(Ui.boton(c, "💵  Hacer retiro (empezar de 0)", Ui.VERDE, 0xFF052E16.toInt()) { confirmarRetiro(van) })
+        val t = Ui.tarjeta(c)
+        t.addView(Aro(c, if (ultimo == null) "Hoy llevan" else "Desde las ${hora(ultimo.optString("desde")) ?: ""}", van, total, if (ultimo == null) "para retirar" else "de ${Ui.cop(total)} en todo el día"))
+        t.addView(Ui.boton(c, Icono.BILLETE, "Hacer retiro (empezar de 0)", Ui.AMARILLO, Ui.TINTA) { confirmarRetiro(van) })
         lista.addView(t)
-        ayuda("Al hacer un retiro, el conteo de HOY vuelve a 0 y sigue contando desde ahí. No se borra nada: en el Calendario queda el total del día, lo de antes y lo de después. Esto solo cambia las cuentas de este panel, no mueve monedas en GOSH.")
-        if (ultimo != null) lista.addView(Ui.tarjeta(c, borde = Ui.AZUL).apply {
-            addView(Ui.titulo(c, "📅 HOY COMPLETO"))
-            addView(Ui.texto(c, Ui.cop(total), 28f, Ui.VERDE, true))
+        if (ultimo != null) lista.addView(Ui.tarjeta(c).apply {
+            addView(Ui.titulo(c, Icono.CALENDARIO, "Hoy completo", Ui.AZUL))
+            addView(Ui.texto(c, Ui.cop(total), 28f, Ui.TEXTO, true).apply { setPadding(0, Ui.dp(c, 6), 0, 0) })
             pintarTramos(this, tramos, true)
         })
+        ayuda("Al hacer un retiro, el conteo de hoy vuelve a 0 y sigue contando desde ahí. No se borra nada: en el Calendario queda el total del día, lo de antes y lo de después.")
+        lista.addView(Ui.nota(c, "Esto solo cambia las cuentas de este panel, no mueve monedas en GOSH.", Icono.ALERTA, Ui.AMARILLO))
     }
 
     private fun confirmarRetiro(van: Double) {
@@ -294,7 +347,7 @@ class AdminActivity : Activity() {
                 if (isFinishing) return@runOnUiThread
                 if (r.isSuccess) diaCache.clear()
                 if (tab != Tab.RETIRO) return@runOnUiThread
-                r.onSuccess { cargarRetiro("✅ Listo: el conteo de hoy empezó de 0. Lo de antes quedó guardado en el Calendario.") }
+                r.onSuccess { cargarRetiro("Listo: el conteo de hoy empezó de 0. Lo de antes quedó guardado en el Calendario.") }
                 // Si se cortó el internet, puede que sí haya quedado: se manda a mirar antes de repetir.
                 r.onFailure { limpiar(); error(it); lista.addView(Ui.boton(this, "Ver si quedó hecho") { cargarRetiro() }) }
             }
@@ -314,35 +367,55 @@ class AdminActivity : Activity() {
                 n - 1 -> "Después del retiro de las $a" + if (esHoy) " (va corriendo)" else ""
                 else -> "Entre las $a y las $b"
             }
-            caja.addView(Ui.renglon(c, if (i == n - 1) "🟢" else "💵", nombre, Ui.cop(v), if (i == n - 1) Ui.VERDE else Ui.AMARILLO))
-            caja.addView(Ui.texto(c, "🎁 ${o.optInt("cap")} bolsas · 🪙 ${Ui.num(o.optDouble("mon", 0.0))} monedas · 💎 ${Ui.num(o.optDouble("bc", 0.0), 3)} BC", 12f, Ui.SUAVE).apply { setPadding(Ui.dp(c, 14), Ui.dp(c, 4), 0, 0) })
+            caja.addView(Ui.renglon(c, Icono.BILLETE, nombre, Ui.cop(v), Ui.TEXTO, if (i == n - 1) Ui.VERDE else Ui.SUAVE))
+            caja.addView(cantidades(o.optDouble("cap", 0.0), o.optDouble("mon", 0.0), o.optDouble("bc", 0.0)).apply { setPadding(Ui.dp(c, 14), Ui.dp(c, 6), 0, 0) })
         }
     }
 
-    // ======================= 👥 CUENTAS =======================
+    // ======================= CUENTAS =======================
+
+    /** Bolsas, monedas y BC en un solo renglón, cada uno con su ícono. */
+    private fun cantidades(cap: Double, mon: Double, bc: Double, tam: Float = 12.5f): LinearLayout {
+        val c = this
+        return LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            fun u(i: Icono, s: String, col: Int) = addView(Ui.conIcono(Ui.texto(c, s, tam, Ui.TEXTO), i, col, 15, 5).apply { setPadding(0, 0, Ui.dp(c, 14), 0); maxLines = 1 })
+            u(Icono.BOLSA, Ui.num(cap), Ui.NARANJA); u(Icono.MONEDA, Ui.num(mon), Ui.AMARILLO); u(Icono.GEMA, "${Ui.num(bc, 3)} BC", Ui.AZUL)
+        }
+    }
 
     private fun pintarCuentas(cuentas: List<JSONObject>) {
         val c = this
         val retiro = horaRetiro(cuentas)
-        lista.addView(Ui.texto(c, "${cuentas.size} cuentas", 20f, Ui.TEXTO, true).apply { setPadding(0, Ui.dp(c, 10), 0, 0) })
-        ayuda("🟢 verde = trabajando ahora · 🟡 amarillo = se conectó hace menos de 1 hora · ⚪ gris = apagado. Toca una cuenta para ver sus bolsas y lo que hizo.")
+        lista.addView(Ui.texto(c, "${cuentas.size} cuentas", 22f, Ui.TEXTO, true).apply { setPadding(0, Ui.dp(c, 12), 0, 0) })
+        lista.addView(Ui.texto(c, "De la que más lleva ${if (retiro == null) "hoy" else "desde el retiro"} a la que menos. Toca una para ver sus bolsas y lo que hizo.", 13f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 2), 0, 0) })
+        val tope = cuentas.maxOfOrNull { pesos(it, "hoy") }?.coerceAtLeast(1.0) ?: 1.0
         for (o in cuentas) {
             val m = minutos(o.optString("ultima_vez"))
-            val color = if (m in 0L..3L) Ui.VERDE else if (m in 0L..60L) Ui.AMARILLO else Ui.SUAVE
-            val t = Ui.tarjeta(c, borde = if (m in 0L..3L) 0xFF1F5135.toInt() else null)
+            val color = colorEstado(m)
+            val t = Ui.tarjeta(c)
             val cab = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-            cab.addView(Ui.punto(c, color))
-            cab.addView(Ui.texto(c, o.optString("usuario"), 19f, Ui.TEXTO, true).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
-            cab.addView(Ui.texto(c, hace(m), 13f, color))
+            cab.addView(Ui.ficha(c, Icono.CELULAR, color, 44))
+            cab.addView(LinearLayout(c).apply {
+                orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = Ui.dp(c, 8) }
+                addView(Ui.texto(c, o.optString("usuario"), 16f, Ui.TEXTO, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                addView(Ui.texto(c, hace(m).replaceFirstChar { it.uppercase() }, 12.5f, if (m in 0L..60L) color else Ui.SUAVE))
+            })
+            cab.addView(Ui.texto(c, Ui.cop(pesos(o, "hoy")), 21f, Ui.TEXTO, true))
             t.addView(cab)
-            t.addView(Ui.texto(c, "${if (retiro == null) "Hoy" else "Desde el retiro"}: ${Ui.cop(pesos(o, "hoy"))}", 24f, Ui.VERDE, true).apply { setPadding(0, Ui.dp(c, 6), 0, 0) })
+            t.addView(Barra(c, (pesos(o, "hoy") / tope).toFloat(), Ui.AMARILLO, !quieto, 8).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = Ui.dp(c, 12) })
+            t.addView(cantidades(o.optDouble("cap_hoy", 0.0), o.optDouble("mon_hoy", 0.0), o.optDouble("bc_hoy", 0.0)).apply { setPadding(0, Ui.dp(c, 12), 0, 0) })
             val ph = porHora(o)
-            if (ph > 0) t.addView(Ui.texto(c, "⚡ gana unos ${Ui.cop(ph)} por hora trabajando", 13f, Ui.AMARILLO))
-            t.addView(Ui.texto(c, "🪙 ${Ui.num(o.optDouble("mon_hoy", 0.0))} monedas  ·  💎 ${Ui.num(o.optDouble("bc_hoy", 0.0), 3)} BC  ·  🎁 ${o.optLong("cap_hoy")} bolsas", 14f))
-            if (retiro != null) t.addView(Ui.texto(c, "Todo el día de hoy: ${Ui.cop(pesos(o, "dia"))} (${o.optLong("cap_dia")} bolsas)", 13f, Ui.VERDE))
-            t.addView(Ui.texto(c, "Desde el inicio: ${Ui.cop(pesos(o, "tot"))} (${o.optLong("cap_tot")} bolsas)", 13f, Ui.SUAVE))
-            t.addView(Ui.texto(c, "📱 ${o.optString("dispositivo", "")} · versión ${o.optString("version", "?")}", 12f, Ui.SUAVE))
-            t.addView(Ui.texto(c, "Ver detalle  ›", 13f, Ui.AZUL, true).apply { setPadding(0, Ui.dp(c, 6), 0, 0) })
+            fun dato(s: String) = t.addView(Ui.texto(c, s, 12.5f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 6), 0, 0) })
+            if (ph > 0) dato("Gana unos ${Ui.cop(ph)} por hora trabajando")
+            if (retiro != null) dato("Todo el día de hoy: ${Ui.cop(pesos(o, "dia"))} (${o.optLong("cap_dia")} bolsas)")
+            dato("Desde el inicio: ${Ui.cop(pesos(o, "tot"))} (${o.optLong("cap_tot")} bolsas)")
+            t.addView(LinearLayout(c).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, Ui.dp(c, 6), 0, 0)
+                addView(Ui.texto(c, "${o.optString("dispositivo", "")}, versión ${o.optString("version", "?")}", 11.5f, Ui.SUAVE).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
+                addView(Ui.icono(c, Icono.ADELANTE, 22, Ui.AMARILLO))
+            })
+            t.background = Ui.tocable(Ui.TARJETA, Ui.dp(c, 22).toFloat())
             t.setOnClickListener { verEventos(o.optString("usuario")) }
             lista.addView(t)
         }
@@ -357,13 +430,13 @@ class AdminActivity : Activity() {
             runOnUiThread {
                 if (isFinishing || !viendoEventos) return@runOnUiThread
                 limpiar()
-                lista.addView(Ui.boton(c, "←  Volver a las cuentas") { abrir(Tab.CUENTAS) })
-                lista.addView(Ui.texto(c, "📋 $u", 22f, Ui.TEXTO, true).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
+                lista.addView(Ui.boton(c, Icono.ATRAS, "Volver a las cuentas") { abrir(Tab.CUENTAS) })
+                lista.addView(Ui.texto(c, u, 22f, Ui.TEXTO, true).apply { setPadding(0, Ui.dp(c, 14), 0, 0) })
                 r.onFailure { error(it) }
                 r.onSuccess { arr ->
                     val local = SimpleDateFormat("dd/MM h:mm:ss a", Locale("es", "CO")).apply { timeZone = bogota }
-                    val capt = Ui.tarjeta(c); capt.addView(Ui.titulo(c, "🎁 BOLSAS ATRAPADAS (LAS MÁS NUEVAS ARRIBA)"))
-                    val reg = Ui.tarjeta(c); reg.addView(Ui.titulo(c, "🔧 LO QUE HIZO LA APP (PARA REVISAR ERRORES)"))
+                    val capt = Ui.tarjeta(c); capt.addView(Ui.titulo(c, Icono.BOLSA, "Bolsas atrapadas", Ui.NARANJA)); capt.addView(Ui.texto(c, "Las más nuevas arriba.", 12.5f, Ui.SUAVE))
+                    val reg = Ui.tarjeta(c); reg.addView(Ui.titulo(c, Icono.LISTA, "Lo que hizo la app", Ui.AZUL)); reg.addView(Ui.texto(c, "Sirve para revisar errores.", 12.5f, Ui.SUAVE).apply { setPadding(0, 0, 0, Ui.dp(c, 10)) })
                     val sbReg = StringBuilder(); var n = 0
                     for (i in 0 until arr.length()) {
                         val o = arr.getJSONObject(i)
@@ -371,9 +444,17 @@ class AdminActivity : Activity() {
                         if (o.optString("tipo") == "captura") {
                             val bc = o.optString("moneda") == "bc"
                             val cant = o.optDouble("cantidad", 0.0)
-                            val p = cant * (if (bc) Stats.COP_POR_BC else Stats.COP_POR_MONEDA)
-                            capt.addView(Ui.texto(c, (if (bc) "💎 ${Ui.num(cant, 3)} BC" else "🪙 ${Ui.num(cant)} monedas") + "  ≈ ${Ui.cop(p)}", 15f, if (bc) Ui.AZUL else Ui.AMARILLO, true))
-                            capt.addView(Ui.texto(c, t, 12f, Ui.SUAVE)); n++
+                            val p = if (bc) pesosMonBc(0.0, cant) else pesosMonBc(cant, 0.0)
+                            capt.addView(LinearLayout(c).apply {
+                                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, Ui.dp(c, 12), 0, 0)
+                                addView(Ui.ficha(c, if (bc) Icono.GEMA else Icono.MONEDA, if (bc) Ui.AZUL else Ui.AMARILLO, 36))
+                                addView(LinearLayout(c).apply {
+                                    orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                                    addView(Ui.texto(c, if (bc) "${Ui.num(cant, 3)} BC" else "${Ui.num(cant)} monedas", 15f, Ui.TEXTO, true))
+                                    addView(Ui.texto(c, t, 12f, Ui.SUAVE))
+                                })
+                                addView(Ui.texto(c, Ui.cop(p), 15f, Ui.TEXTO, true))
+                            }); n++
                         } else sbReg.append(t).append("  ").append(o.optString("texto")).append('\n')
                     }
                     if (n == 0) capt.addView(Ui.texto(c, "Todavía no hay bolsas en lo último que envió.", 14f, Ui.SUAVE))
@@ -385,7 +466,7 @@ class AdminActivity : Activity() {
         }.start()
     }
 
-    // ======================= ⚙️ MODO =======================
+    // ======================= MODO =======================
 
     private fun cargarModo() {
         cargando()
@@ -400,35 +481,91 @@ class AdminActivity : Activity() {
         limpiar()
         r.onFailure { error(it); return }
         val actual = r.getOrThrow().optString("modo", "medio")
-        lista.addView(Ui.texto(c, "¿Cómo buscan las bolsas tus celulares?", 20f, Ui.TEXTO, true).apply { setPadding(0, Ui.dp(c, 10), 0, 0) })
-        ayuda("Lo que elijas aquí se aplica a TODOS los celulares a la vez. Cada celular lo recibe en menos de 2 minutos y sigue trabajando normal, sin apagarse.")
-        if (aviso != null) lista.addView(Ui.tarjeta(c, 0xFF0F2A1C.toInt(), Ui.VERDE).apply { addView(Ui.texto(c, aviso, 15f, Ui.VERDE, true)) })
+        lista.addView(Ui.texto(c, "¿Cómo buscan las bolsas?", 22f, Ui.TEXTO, true).apply { setPadding(0, Ui.dp(c, 12), 0, 0) })
+        lista.addView(Ui.texto(c, "Lo que elijas se aplica a todos los celulares a la vez, en menos de 2 minutos y sin apagarse.", 13f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 2), 0, 0) })
+        if (aviso != null) exito(aviso)
 
-        fun opcion(modo: String, icono: String, nombre: String, que: String, cuando: String) {
+        fun opcion(modo: String, icono: Icono, nombre: String, que: String, cuando: String) {
             val sel = modo == actual
-            val t = Ui.tarjeta(c, if (sel) 0xFF0F2A1C.toInt() else Ui.TARJETA, if (sel) Ui.VERDE else 0xFF2B3440.toInt())
+            val t = Ui.tarjeta(c, borde = if (sel) Ui.VERDE else null)
             val cab = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-            cab.addView(Ui.texto(c, icono, 30f).apply { setPadding(0, 0, Ui.dp(c, 10), 0) })
-            cab.addView(Ui.texto(c, nombre, 21f, Ui.TEXTO, true).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
-            if (sel) cab.addView(TextView(c).apply {
-                text = "✓ ACTIVO"; textSize = 12f; setTextColor(0xFF052E16.toInt()); typeface = Typeface.DEFAULT_BOLD
-                background = Ui.fondoRedondo(Ui.VERDE, Ui.dp(c, 10).toFloat())
-                setPadding(Ui.dp(c, 10), Ui.dp(c, 4), Ui.dp(c, 10), Ui.dp(c, 4))
+            cab.addView(Ui.ficha(c, icono, if (sel) Ui.VERDE else Ui.SUAVE, 44))
+            cab.addView(Ui.texto(c, nombre, 18f, Ui.TEXTO, true).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
+            if (sel) cab.addView(Ui.conIcono(Ui.texto(c, "Activo", 13f, Ui.TINTA, true), Icono.LISTO, Ui.TINTA, 15, 4).apply {
+                background = Ui.fondoRedondo(Ui.VERDE, Ui.dp(c, 12).toFloat())
+                setPadding(Ui.dp(c, 10), Ui.dp(c, 5), Ui.dp(c, 12), Ui.dp(c, 5))
             })
             t.addView(cab)
-            t.addView(Ui.texto(c, que, 15f).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
-            t.addView(Ui.texto(c, cuando, 13f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 6), 0, 0) })
-            if (!sel) t.addView(Ui.boton(c, "Poner a todos en $nombre", Ui.VERDE, 0xFF052E16.toInt()) { cambiarModo(modo, nombre) })
+            t.addView(Ui.texto(c, que, 14f).apply { setPadding(0, Ui.dp(c, 12), 0, 0) })
+            t.addView(Ui.texto(c, cuando, 13f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
+            if (!sel) t.addView(Ui.boton(c, "Poner a todos en ${nombre.lowercase()}", Ui.AMARILLO, Ui.TINTA) { cambiarModo(modo, nombre) })
             lista.addView(t)
         }
-        opcion("medio", "⚡", "Modo medio",
+        opcion("medio", Icono.RAYO, "Modo medio",
             "Revisa solo los primeros 40 lives de la lista, bajando con calma, y vuelve arriba a recargar.",
-            "👍 Bueno para: cuando hay muchos lives. Las bolsas nuevas casi siempre salen arriba, así que da vueltas más rápido y llega antes.")
-        opcion("completo", "🌊", "Modo completo",
-            "Baja por TODA la lista hasta el final. Cuando ya no baja más, sube hasta arriba y vuelve a empezar.",
-            "👍 Bueno para: la madrugada o cuando hay pocos lives, para no dejar ninguna bolsa escondida abajo. Cada vuelta tarda más.")
+            "Bueno cuando hay muchos lives. Las bolsas nuevas casi siempre salen arriba, así que da vueltas más rápido y llega antes.")
+        opcion("completo", Icono.LISTA, "Modo completo",
+            "Baja por toda la lista hasta el final. Cuando ya no baja más, sube hasta arriba y vuelve a empezar.",
+            "Bueno en la madrugada o cuando hay pocos lives, para no dejar ninguna bolsa escondida abajo. Cada vuelta tarda más.")
         val m = minutos(r.getOrThrow().optString("cambiado"))
-        if (m >= 0) lista.addView(Ui.texto(c, "Último cambio: ${if (m < 4) "hace un momento" else hace(m)}.", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 12), 0, 0) })
+        if (m >= 0) lista.addView(Ui.nota(c, "Último cambio: ${if (m < 4) "hace un momento" else hace(m)}.", Icono.RELOJ))
+        tarjetaCoordinacion()
+    }
+
+    // ---------- Celulares en equipo (prender / apagar) ----------
+    private fun tarjetaCoordinacion() {
+        val caja = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        lista.addView(caja)
+        pedirEquipo(caja, null)
+    }
+
+    private fun pedirEquipo(caja: LinearLayout, activar: Boolean?) {
+        caja.removeAllViews()
+        caja.addView(Ui.texto(this, "Consultando celulares en equipo…", 13f, Ui.SUAVE).apply { setPadding(0, Ui.dp(this@AdminActivity, 14), 0, 0) })
+        Thread {
+            val r = try { Result.success(Cuenta.adminEquipo(this, activar)) } catch (t: Throwable) { Result.failure(t) }
+            runOnUiThread { if (!isFinishing && caja.parent != null) pintarEquipo(caja, r) }
+        }.start()
+    }
+
+    private fun pintarEquipo(caja: LinearLayout, r: Result<JSONObject>) {
+        val c = this
+        caja.removeAllViews()
+        val j = r.getOrNull()
+        val on = j?.optBoolean("activo") == true
+        val t = Ui.tarjeta(c, borde = if (on) Ui.VERDE else null)
+        t.addView(LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(Ui.ficha(c, Icono.CELULAR, if (on) Ui.VERDE else Ui.SUAVE, 44))
+            addView(LinearLayout(c).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(Ui.texto(c, "Celulares en equipo", 18f, Ui.TEXTO, true))
+                addView(Ui.texto(c, if (j == null) "No disponible" else if (on) "Prendido" else "Apagado", 13f, if (on) Ui.VERDE else Ui.SUAVE, on))
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+        t.addView(Ui.texto(c, "Cada celular les avisa a los demás dónde hay bolsa y cuánto falta. Si hay bolsas en muchos lives se reparten; si un live tiene muchas, llama a más.", 14f).apply { setPadding(0, Ui.dp(c, 12), 0, 0) })
+        if (j == null) {
+            t.addView(Ui.nota(c, "No se pudo consultar: ${r.exceptionOrNull()?.message ?: "sin conexión"}. Los celulares siguen trabajando como siempre.", Icono.ALERTA, Ui.AMARILLO))
+            t.addView(Ui.boton(c, "Volver a intentar") { pedirEquipo(caja, null) })
+        } else {
+            if (on) {
+                val ajuste = when (j.optInt("nivel")) {
+                    0 -> "no está llamando a nadie, porque llamar rendía menos que buscar solo. En un rato vuelve a probar"
+                    1 -> "llama hasta 2 celulares por cada bolsa"
+                    2 -> "llama hasta 4 celulares por cada bolsa"
+                    else -> "llama a todos los que estén libres"
+                }
+                fun n(k: String, uno: String, varios: String) = j.optInt(k).let { "$it " + if (it == 1) uno else varios }
+                t.addView(Ui.nota(c, "En este momento: ${n("bolsas", "bolsa conocida", "bolsas conocidas")} en ${n("lives", "live", "lives")} y ${n("celulares", "celular conectado", "celulares conectados")}.", Icono.BOLSA, Ui.NARANJA))
+                t.addView(Ui.fila(c,
+                    Ui.cuadro(c, Icono.ENVIAR, Ui.num(j.optInt("llamadas").toDouble()), "llamadas en 24 h", Ui.AZUL),
+                    Ui.cuadro(c, Icono.BOLSA, Ui.num(j.optInt("ganadas").toDouble()), "bolsas ganadas así", Ui.NARANJA)))
+                t.addView(Ui.nota(c, "Ajuste automático cada 10 minutos: ahora $ajuste.", Icono.MODO, Ui.VERDE))
+            } else t.addView(Ui.texto(c, "Apagado, cada celular busca por su cuenta, como siempre.", 13f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
+            t.addView(Ui.boton(c, if (on) "Apagar" else "Prender en todos", if (on) Ui.REALCE else Ui.AMARILLO, if (on) Ui.TEXTO else Ui.TINTA) { pedirEquipo(caja, !on) })
+            t.addView(Ui.nota(c, "El cambio llega a todos en unos 2 minutos.", Icono.RELOJ))
+        }
+        caja.addView(t)
     }
 
     private fun cambiarModo(modo: String, nombre: String) {
@@ -436,11 +573,11 @@ class AdminActivity : Activity() {
         Thread {
             val r = try { Result.success(Cuenta.adminModo(this, modo)) } catch (t: Throwable) { Result.failure(t) }
             if (r.isSuccess) Prefs.setModo(this, modo)   // este celular también, al instante
-            runOnUiThread { if (!isFinishing && tab == Tab.MODO) pintarModo(r, if (r.isSuccess) "✅ Listo: todos los celulares pasan a $nombre en menos de 2 minutos." else null) }
+            runOnUiThread { if (!isFinishing && tab == Tab.MODO) pintarModo(r, if (r.isSuccess) "Listo: todos los celulares pasan a $nombre en menos de 2 minutos." else null) }
         }.start()
     }
 
-    // ======================= 📅 CALENDARIO =======================
+    // ======================= CALENDARIO =======================
 
     private var cal: JSONObject? = null
     private var mesVisto: Calendar? = null
@@ -486,20 +623,20 @@ class AdminActivity : Activity() {
         val limiteS = ymd.format(Calendar.getInstance(bogota).apply { time = ymd.parse(hoyS)!!; add(Calendar.DAY_OF_MONTH, -31) }.time)
         val maxDia = dias.values.maxOfOrNull { pesosMonBc(it.optDouble("mon"), it.optDouble("bc")) } ?: 0.0
 
-        ayuda("Toca un día para ver cuánto se hizo, la gráfica por hora, la conclusión y lo que hizo cada celular. Entre más verde la casilla, más se ganó. El detalle se guarda 1 mes; los meses anteriores quedan como resumen más abajo. El 💵 marca los días con retiro.")
-
-        val t = Ui.tarjeta(c, borde = Ui.AZUL)
+        val t = Ui.tarjeta(c)
         // Mes con flechas (solo entre el mes de hace 31 días y el mes actual)
         val nav = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val clave = ymd.format(mes.time).take(7)
         val puedeAtras = clave > limiteS.take(7); val puedeAdelante = clave < hoyS.take(7)
-        fun flecha(s: String, activa: Boolean, f: () -> Unit) = Ui.texto(c, s, 28f, if (activa) Ui.TEXTO else 0xFF3A4350.toInt(), true).apply {
-            setPadding(Ui.dp(c, 16), 0, Ui.dp(c, 16), Ui.dp(c, 4)); if (activa) setOnClickListener { f() }
+        fun flecha(i: Icono, que: String, activa: Boolean, f: () -> Unit) = LinearLayout(c).apply {
+            gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 44), Ui.dp(c, 44)); contentDescription = que
+            addView(Ui.icono(c, i, 26, if (activa) Ui.AMARILLO else Ui.LINEA))
+            if (activa) { background = Ui.tocable(Ui.REALCE, Ui.dp(c, 14).toFloat()); setOnClickListener { f() } }
         }
-        nav.addView(flecha("‹", puedeAtras) { mes.add(Calendar.MONTH, -1); pintarCalendario() })
-        nav.addView(Ui.texto(c, "${meses[mes.get(Calendar.MONTH)]} ${mes.get(Calendar.YEAR)}", 20f, Ui.TEXTO, true).apply {
+        nav.addView(flecha(Icono.ATRAS, "Mes anterior", puedeAtras) { mes.add(Calendar.MONTH, -1); pintarCalendario() })
+        nav.addView(Ui.texto(c, "${meses[mes.get(Calendar.MONTH)]} ${mes.get(Calendar.YEAR)}", 18f, Ui.TEXTO, true).apply {
             gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
-        nav.addView(flecha("›", puedeAdelante) { mes.add(Calendar.MONTH, 1); pintarCalendario() })
+        nav.addView(flecha(Icono.ADELANTE, "Mes siguiente", puedeAdelante) { mes.add(Calendar.MONTH, 1); pintarCalendario() })
         t.addView(nav)
 
         // Encabezado de días
@@ -527,39 +664,65 @@ class AdminActivity : Activity() {
             val esHoy = ds == hoyS
             val nivel = if (maxDia > 0) (v / maxDia).coerceIn(0.0, 1.0) else 0.0
             val fondo = when {
-                sel -> Ui.AMARILLO
-                v > 0 -> mezcla(0xFF1E3A2A.toInt(), Ui.VERDE, 0.2 + nivel * 0.8)
-                futuro || viejo -> 0xFF14191E.toInt()
-                else -> 0xFF222A33.toInt()
+                v > 0 -> calor(nivel)
+                futuro || viejo -> Ui.TARJETA
+                else -> Ui.REALCE
             }
-            val colorTxt = if (sel) 0xFF2A2000.toInt() else if (futuro || viejo) 0xFF3A4350.toInt() else Ui.TEXTO
+            // Sobre las casillas claras la letra va oscura para que se lea bien.
+            val colorTxt = if (v > 0 && nivel > 0.55) Ui.TINTA else if (futuro || viejo) 0xFF6A5CA6.toInt() else Ui.TEXTO
+            val conRetiro = (o?.optInt("ret") ?: 0) > 0
             val celda = LinearLayout(c).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                background = Ui.fondoRedondo(fondo, Ui.dp(c, 10).toFloat(), if (esHoy && !sel) Ui.AZUL else null, c)
+                background = Ui.fondoRedondo(fondo, Ui.dp(c, 12).toFloat(), if (sel) Ui.TEXTO else if (esHoy) Ui.ROSA else null, c)
                 layoutParams = LinearLayout.LayoutParams(0, Ui.dp(c, 54), 1f).apply { setMargins(Ui.dp(c, 2), Ui.dp(c, 2), Ui.dp(c, 2), Ui.dp(c, 2)) }
-                addView(Ui.texto(c, if ((o?.optInt("ret") ?: 0) > 0) "$d 💵" else "$d", if ((o?.optInt("ret") ?: 0) > 0) 12f else 15f, colorTxt, true).apply { gravity = Gravity.CENTER })
-                if (v > 0) addView(Ui.texto(c, corto(v), 9f, if (sel) 0xFF2A2000.toInt() else 0xFFE6FFE9.toInt()).apply { gravity = Gravity.CENTER; maxLines = 1 })
-                if (!futuro && !viejo) setOnClickListener { diaVisto = ds; pintarCalendario() }
+                addView(LinearLayout(c).apply {
+                    gravity = Gravity.CENTER
+                    addView(Ui.texto(c, "$d", 14f, colorTxt, true))
+                    if (conRetiro) addView(Ui.icono(c, Icono.BILLETE, 12, colorTxt).apply { (layoutParams as LinearLayout.LayoutParams).marginStart = Ui.dp(c, 3) })
+                })
+                if (v > 0) addView(Ui.texto(c, corto(v), 9.5f, colorTxt).apply { gravity = Gravity.CENTER; maxLines = 1 })
+                if (!futuro && !viejo) {
+                    contentDescription = "$d: ${Ui.cop(v)}" + (if (conRetiro) ", con retiro" else "")
+                    setOnClickListener { diaVisto = ds; pintarCalendario() }
+                }
             }
             fila.addView(celda); celdas++
         }
         while (celdas < 7) vacia()
         val delMes = dias.filterKeys { it.startsWith(clave) }.values
         val totMes = delMes.sumOf { pesosMonBc(it.optDouble("mon"), it.optDouble("bc")) }
-        if (totMes > 0) t.addView(Ui.texto(c, "En este mes (días guardados): ${Ui.cop(totMes)}", 13f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
+        if (totMes > 0) t.addView(Ui.renglon(c, Icono.CALENDARIO, "En este mes (días guardados)", Ui.cop(totMes)))
+        t.addView(LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, Ui.dp(c, 12), 0, 0)
+            addView(Ui.texto(c, "Menos", 11.5f, Ui.SUAVE))
+            for (i in 0..4) addView(View(c).apply {
+                background = Ui.fondoRedondo(calor(i / 4.0), Ui.dp(c, 4).toFloat())
+                layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 16), Ui.dp(c, 12)).apply { marginStart = Ui.dp(c, if (i == 0) 8 else 3) }
+            })
+            addView(Ui.texto(c, "Más", 11.5f, Ui.SUAVE).apply { setPadding(Ui.dp(c, 8), 0, Ui.dp(c, 18), 0) })
+            if (!Ui.angosta(c)) addView(Ui.conIcono(Ui.texto(c, "Hubo retiro", 11.5f, Ui.SUAVE), Icono.BILLETE, Ui.SUAVE, 14, 6))
+        })
+        if (Ui.angosta(c)) t.addView(Ui.conIcono(Ui.texto(c, "Hubo retiro", 11.5f, Ui.SUAVE), Icono.BILLETE, Ui.SUAVE, 14, 6).apply { setPadding(0, Ui.dp(c, 6), 0, 0) })
         lista.addView(t)
 
         // Detalle del día elegido
         val ds = diaVisto
         if (ds == null) {
-            lista.addView(Ui.tarjeta(c).apply { addView(Ui.texto(c, "👆 Toca un día del calendario para ver todo lo de ese día.", 15f, Ui.SUAVE)) })
+            ayuda("Toca un día para ver cuánto se hizo, la gráfica por hora, la conclusión y lo que hizo cada celular. El detalle se guarda 1 mes; los meses anteriores quedan como resumen aquí abajo.")
         } else {
-            val caja = Ui.tarjeta(c, borde = Ui.AMARILLO)
+            val caja = Ui.tarjeta(c)
             lista.addView(caja)
             cargarDia(caja, ds, conCuentas = true)
         }
 
         pintarMeses(datos)
+    }
+
+    /** De violeta (poco) a oro (mucho), pasando por los colores del aro. */
+    private fun calor(t: Double): Int {
+        val col = intArrayOf(0xFF3A2A86.toInt(), 0xFFA23C8E.toInt(), 0xFFFF8A3D.toInt(), Ui.AMARILLO)
+        val p = t.coerceIn(0.0, 1.0) * 3; val i = p.toInt().coerceAtMost(2)
+        return mezcla(col[i], col[i + 1], p - i)
     }
 
     private fun mezcla(a: Int, b: Int, t: Double): Int {
@@ -573,8 +736,8 @@ class AdminActivity : Activity() {
         val c = this
         val arr = datos.optJSONArray("meses") ?: JSONArray()
         val ms = (0 until arr.length()).map { arr.getJSONObject(it) }
-        val t = Ui.tarjeta(c, borde = Ui.NARANJA)
-        t.addView(Ui.titulo(c, "🗂️ RESUMEN POR MES (ÚLTIMO AÑO)"))
+        val t = Ui.tarjeta(c)
+        t.addView(Ui.titulo(c, Icono.BARRAS, "Resumen de cada mes", Ui.NARANJA))
         if (ms.isEmpty()) { t.addView(Ui.texto(c, "Todavía no hay meses guardados.", 14f, Ui.SUAVE)); lista.addView(t); return }
         val valores = ms.map { pesosMonBc(it.optDouble("mon"), it.optDouble("bc")) }
         val max = valores.maxOrNull()?.coerceAtLeast(1.0) ?: 1.0
@@ -584,24 +747,10 @@ class AdminActivity : Activity() {
             val k = o.optString("mes")
             val nombre = meses[((k.takeLast(2).toIntOrNull() ?: 1) - 1).coerceIn(0, 11)] + " " + k.take(4)
             val v = valores[i]
-            val fila = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(0, Ui.dp(c, 10), 0, 0) }
-            val cab = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
-            cab.addView(Ui.texto(c, nombre + if (k == actual) " (va corriendo)" else "", 14f, Ui.TEXTO, true).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
-            cab.addView(Ui.texto(c, Ui.cop(v), 15f, Ui.VERDE, true))
-            fila.addView(cab)
-            fila.addView(LinearLayout(c).apply {
-                background = Ui.fondoRedondo(0xFF252C35.toInt(), Ui.dp(c, 6).toFloat())
-                layoutParams = LinearLayout.LayoutParams(-1, Ui.dp(c, 10)).apply { topMargin = Ui.dp(c, 4) }
-                weightSum = 1f
-                addView(View(c).apply {
-                    background = Ui.fondoRedondo(Ui.NARANJA, Ui.dp(c, 6).toFloat())
-                    layoutParams = LinearLayout.LayoutParams(0, -1, (v / max).toFloat().coerceIn(0.02f, 1f))
-                })
-            })
-            fila.addView(Ui.texto(c, "🎁 ${Ui.num(o.optDouble("cap"))} bolsas · ⏱️ ${Ui.num(o.optDouble("horas"))} h de celular trabajando", 12f, Ui.SUAVE))
-            t.addView(fila)
+            t.addView(barraNombre(nombre + if (k == actual) " (va corriendo)" else "", Ui.cop(v), v / max, if (k == actual) Ui.AMARILLO else Ui.NARANJA))
+            t.addView(Ui.texto(c, "${Ui.num(o.optDouble("cap"))} bolsas en ${Ui.num(o.optDouble("horas"))} horas de trabajo", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 5), 0, 0) })
         }
-        t.addView(Ui.renglon(c, "🧾", "Suma del último año", Ui.cop(valores.sum()), Ui.VERDE).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = Ui.dp(c, 14) })
+        t.addView(Ui.renglon(c, Icono.BILLETE, "Suma del último año", Ui.cop(valores.sum())).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = Ui.dp(c, 14) })
         // Proyección del año: promedio de los meses ya terminados (si no hay, el mes actual llevado a 30 días).
         val completos = ms.indices.filter { ms[it].optString("mes") != actual }
         val porMes = if (completos.isNotEmpty()) completos.sumOf { valores[it] } / completos.size
@@ -610,8 +759,8 @@ class AdminActivity : Activity() {
                 (valores.lastOrNull() ?: 0.0) / diaDelMes * 30
             }
         if (porMes > 0) {
-            t.addView(Ui.renglon(c, "📅", "Un mes normal", Ui.cop(porMes), Ui.AMARILLO))
-            t.addView(Ui.renglon(c, "🏆", "El año, a este ritmo", Ui.cop(porMes * 12), Ui.AMARILLO))
+            t.addView(Ui.renglon(c, Icono.CALENDARIO, "Un mes normal", Ui.cop(porMes)))
+            t.addView(Ui.renglon(c, Icono.COPA, "El año, a este ritmo", Ui.cop(porMes * 12)))
             t.addView(Ui.texto(c, if (completos.isNotEmpty()) "Sale del promedio de los meses ya terminados." else "Todavía no hay un mes completo: se calcula con lo que va de este mes.", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 6), 0, 0) })
         }
         lista.addView(t)
@@ -626,13 +775,13 @@ class AdminActivity : Activity() {
         val cache = diaCache[fecha]
         // Hoy se pide de nuevo cada 2 min como mucho; los otros días ya no cambian.
         if (cache != null && (!esHoy || System.currentTimeMillis() - cache.first < 120_000)) { pintarDia(caja, fecha, cache.second, conCuentas); return }
-        caja.removeAllViews(); caja.addView(Ui.titulo(this, "📊 " + tituloDia(fecha))); caja.addView(Ui.texto(this, "Cargando…", 14f, Ui.SUAVE))
+        caja.removeAllViews(); caja.addView(Ui.titulo(this, Icono.BARRAS, tituloDia(fecha), Ui.MORADO)); caja.addView(Ui.texto(this, "Cargando…", 14f, Ui.SUAVE))
         Thread {
             val r = try { Result.success(Cuenta.adminDia(this, fecha)) } catch (t: Throwable) { Result.failure(t) }
             runOnUiThread {
                 if (isFinishing || caja.parent == null) return@runOnUiThread
                 r.onSuccess { diaCache[fecha] = System.currentTimeMillis() to it; pintarDia(caja, fecha, it, conCuentas) }
-                r.onFailure { caja.removeAllViews(); caja.addView(Ui.titulo(this, "📊 " + tituloDia(fecha))); caja.addView(Ui.texto(this, "No se pudo cargar: ${it.message}", 14f, Ui.ROJO)) }
+                r.onFailure { caja.removeAllViews(); caja.addView(Ui.titulo(this, Icono.BARRAS, tituloDia(fecha), Ui.MORADO)); caja.addView(Ui.texto(this, "No se pudo cargar: ${it.message}", 14f, Ui.ROJO)) }
             }
         }.start()
     }
@@ -642,7 +791,7 @@ class AdminActivity : Activity() {
         val ayer = ymd.format(java.util.Date(System.currentTimeMillis() - 86_400_000))
         val cl = Calendar.getInstance(bogota).apply { time = ymd.parse(fecha)!! }
         val nombre = "${diasSemana[cl.get(Calendar.DAY_OF_WEEK) - 1]} ${cl.get(Calendar.DAY_OF_MONTH)} de ${meses[cl.get(Calendar.MONTH)].lowercase()}"
-        return when (fecha) { hoy() -> "HOY · $nombre"; ayer -> "AYER · $nombre"; else -> nombre }.uppercase()
+        return when (fecha) { hoy() -> "Hoy, $nombre"; ayer -> "Ayer, $nombre"; else -> nombre.replaceFirstChar { it.uppercase() } }
     }
 
     private data class Hora(val h: Int, val cop: Double, val mon: Double, val bc: Double, val cap: Int, val perd: Int, val horas: Double, val cuentas: Int)
@@ -657,104 +806,105 @@ class AdminActivity : Activity() {
             Hora(i, pesosMonBc(mon, bc), mon, bc, j.optInt("cap"), j.optInt("perd"), j.optDouble("horas", 0.0), j.optInt("cuentas"))
         }
         caja.removeAllViews()
-        caja.addView(Ui.titulo(c, "📊 " + tituloDia(fecha)))
+        caja.addView(Ui.titulo(c, Icono.BARRAS, tituloDia(fecha), Ui.MORADO))
         val total = hs.sumOf { it.cop }
         if (total <= 0) {
             caja.addView(Ui.texto(c, if (esHoy) "Todavía no hay ganancias hoy." else "Ese día no se registraron ganancias.", 15f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 10), 0, 0) })
             return
         }
-        caja.addView(Ui.texto(c, Ui.cop(total), 34f, Ui.VERDE, true))
+        // En la pestaña Hoy el total y las cantidades ya están arriba, en el aro.
+        if (conCuentas) caja.addView(Ui.texto(c, Ui.cop(total), 34f, Ui.TEXTO, true).apply { setPadding(0, Ui.dp(c, 6), 0, 0) })
         val tramos = o.optJSONArray("tramos") ?: JSONArray()
         if (tramos.length() > 1) {
             caja.addView(Ui.texto(c, "Total de todo el día. Hubo ${if (tramos.length() == 2) "1 retiro" else "${tramos.length() - 1} retiros"}:", 13f, Ui.SUAVE))
             pintarTramos(caja, tramos, esHoy)
         }
-        caja.addView(Ui.fila(c,
-            Ui.cuadro(c, "🎁", Ui.num(hs.sumOf { it.cap }.toDouble()), "bolsas"),
-            Ui.cuadro(c, "🪙", Ui.num(hs.sumOf { it.mon }), "monedas", Ui.AMARILLO),
-            Ui.cuadro(c, "💎", Ui.num(hs.sumOf { it.bc }, 2), "BC", Ui.AZUL)))
+        if (conCuentas) caja.addView(Ui.fila(c,
+            Ui.cuadro(c, Icono.BOLSA, Ui.num(hs.sumOf { it.cap }.toDouble()), "bolsas", Ui.NARANJA),
+            Ui.cuadro(c, Icono.MONEDA, Ui.num(hs.sumOf { it.mon }), "monedas", Ui.AMARILLO),
+            Ui.cuadro(c, Icono.GEMA, Ui.num(hs.sumOf { it.bc }, 2), "BC", Ui.AZUL)))
 
-        caja.addView(Ui.texto(c, "Cada barra es una hora del día: entre más alta, más se ganó. La verde es la mejor hora.", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 12), 0, 0) })
+        caja.addView(Ui.texto(c, "Lo ganado en cada hora. Toca una barra para ver el detalle; la dorada es la mejor.", 12.5f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
         val det = Ui.texto(c, "", 13f, Ui.TEXTO)
         fun detalle(i: Int): String { val x = hs[i]
-            return "${BarrasHoras.rango(i)}:  ${Ui.cop(x.cop)}  ·  🎁 ${x.cap} bolsas" + (if (x.perd > 0) " (${x.perd} se escaparon)" else "") +
-                "\n🪙 ${Ui.num(x.mon)} monedas · 💎 ${Ui.num(x.bc, 3)} BC · ${x.cuentas} ${if (x.cuentas == 1) "celular" else "celulares"}, ${Ui.num(x.horas, 1)} h trabajadas" }
-        val g = BarrasHoras(c, hs.map { it.cop }.toDoubleArray()) { detalle(it) }.apply {
+            return "${BarrasHoras.rango(i)}: ${Ui.cop(x.cop)}\n${x.cap} ${if (x.cap == 1) "bolsa" else "bolsas"}" + (if (x.perd > 0) " (${x.perd} se escaparon)" else "") +
+                ", ${Ui.num(x.mon)} monedas y ${Ui.num(x.bc, 3)} BC\n${x.cuentas} ${if (x.cuentas == 1) "celular" else "celulares"}, ${Ui.num(x.horas, 1)} h trabajadas" }
+        val g = BarrasHoras(c, hs.map { it.cop }.toDoubleArray(), !quieto) { detalle(it) }.apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(c, 8) }
             alElegir = { det.text = it }
         }
         caja.addView(g)
         val pico = hs.maxByOrNull { it.cop }!!
         det.text = detalle(pico.h)
-        caja.addView(det.apply { setPadding(0, Ui.dp(c, 6), 0, 0) })
-        caja.addView(Ui.texto(c, "👆 Toca una barra para ver esa hora.", 11f, Ui.SUAVE))
-        caja.addView(Ui.espacio(c, 12))
-        caja.addView(Ui.titulo(c, "🧠 CONCLUSIÓN DEL DÍA"))
-        caja.addView(Ui.texto(c, conclusion(hs, esHoy), 14f).apply { setPadding(0, Ui.dp(c, 4), 0, 0) })
+        caja.addView(det.apply {
+            minLines = 3; background = Ui.fondoRedondo(Ui.REALCE, Ui.dp(c, 14).toFloat()); setPadding(Ui.dp(c, 14), Ui.dp(c, 10), Ui.dp(c, 14), Ui.dp(c, 10))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(c, 8) }
+        })
+        caja.addView(Ui.titulo(c, "Conclusión del día").apply { setPadding(0, Ui.dp(c, 20), 0, 0) })
+        conclusion(hs, esHoy).forEach { (i, col, s) ->
+            caja.addView(LinearLayout(c).apply {
+                orientation = LinearLayout.HORIZONTAL; setPadding(0, Ui.dp(c, 12), 0, 0)
+                addView(Ui.ficha(c, i, col, 32))
+                addView(Ui.texto(c, s, 13.5f).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
+            })
+        }
 
         if (conCuentas) {
             val cs = o.optJSONArray("cuentas") ?: JSONArray()
             val lst = (0 until cs.length()).map { cs.getJSONObject(it) }
                 .sortedByDescending { pesosMonBc(it.optDouble("mon"), it.optDouble("bc")) }
-            caja.addView(Ui.espacio(c, 14))
-            caja.addView(Ui.titulo(c, "👥 CADA CELULAR ESE DÍA"))
+            caja.addView(Ui.titulo(c, "Cada celular ese día").apply { setPadding(0, Ui.dp(c, 22), 0, 0) })
             if (lst.isEmpty()) caja.addView(Ui.texto(c, "Sin datos por celular.", 13f, Ui.SUAVE))
+            val tope = lst.firstOrNull()?.let { pesosMonBc(it.optDouble("mon"), it.optDouble("bc")) }?.coerceAtLeast(1.0) ?: 1.0
             lst.forEachIndexed { i, x ->
                 val v = pesosMonBc(x.optDouble("mon"), x.optDouble("bc"))
                 val hrs = x.optDouble("horas")
-                val medalla = when (i) { 0 -> "🥇"; 1 -> "🥈"; 2 -> "🥉"; else -> "📱" }
-                val f = LinearLayout(c).apply {
-                    orientation = LinearLayout.VERTICAL
-                    background = Ui.fondoRedondo(0xFF252C35.toInt(), Ui.dp(c, 14).toFloat())
-                    setPadding(Ui.dp(c, 14), Ui.dp(c, 10), Ui.dp(c, 14), Ui.dp(c, 10))
-                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(c, 8) }
-                }
-                val cab = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                cab.addView(Ui.texto(c, "$medalla ${x.optString("usuario")}", 16f, Ui.TEXTO, true).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
-                cab.addView(Ui.texto(c, Ui.cop(v), 18f, Ui.VERDE, true))
-                f.addView(cab)
+                caja.addView(barraNombre("${i + 1}. ${x.optString("usuario")}", Ui.cop(v), v / tope, if (i == 0) Ui.AMARILLO else 0xFF7C5FE0.toInt()))
                 val intentos = x.optInt("cap") + x.optInt("perd")
-                f.addView(Ui.texto(c, "🎁 ${x.optInt("cap")} bolsas · ⏱️ ${Ui.num(hrs, 1)} h" +
-                    (if (hrs >= 0.25) " · ${Ui.cop(v / hrs)}/hora" else "") +
-                    (if (intentos > 0) " · 🎯 ${Math.round(x.optInt("cap") * 100.0 / intentos)} %" else ""), 12f, Ui.SUAVE))
-                caja.addView(f)
+                caja.addView(Ui.texto(c, "${x.optInt("cap")} bolsas en ${Ui.num(hrs, 1)} h" +
+                    (if (hrs >= 0.25) ", ${Ui.cop(v / hrs)} por hora" else "") +
+                    (if (intentos > 0) ", puntería ${Math.round(x.optInt("cap") * 100.0 / intentos)} %" else ""), 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 5), 0, 0) })
             }
-            if (lst.isNotEmpty()) caja.addView(Ui.texto(c, "🎯 = de cada 100 bolsas que intentó, cuántas atrapó.", 11f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 6), 0, 0) })
+            if (lst.isNotEmpty()) caja.addView(Ui.nota(c, "Puntería: de cada 100 bolsas que intentó, cuántas atrapó.", Icono.PUNTERIA))
         }
     }
 
-    private fun conclusion(hs: List<Hora>, esHoy: Boolean): String {
-        val sb = StringBuilder()
+    /** La conclusión en frases cortas: ícono, color y texto. */
+    private fun conclusion(hs: List<Hora>, esHoy: Boolean): List<Triple<Icono, Int, String>> {
+        val r = ArrayList<Triple<Icono, Int, String>>()
+        fun di(i: Icono, color: Int, s: String) { r.add(Triple(i, color, s)) }
         val total = hs.sumOf { it.cop }; val cap = hs.sumOf { it.cap }; val perd = hs.sumOf { it.perd }
         val horasTrab = hs.sumOf { it.horas }
         val pico = hs.maxByOrNull { it.cop }!!
-        sb.append("${if (esHoy) "Hoy van" else "Ese día se ganaron"} ${Ui.cop(total)} con $cap bolsas entre todos los celulares")
-        if (horasTrab > 0) sb.append(", en ${Ui.num(horasTrab, 1)} horas de trabajo sumando todos (${Ui.cop(total / horasTrab)} por cada hora de celular)")
-        sb.append(".\n\n⭐ La mejor hora fue ${BarrasHoras.rango(pico.h)}: ${Ui.cop(pico.cop)} (${Math.round(pico.cop * 100 / total)} % del día) con ${pico.cap} bolsas.")
+        di(Icono.BILLETE, Ui.VERDE, "${if (esHoy) "Hoy van" else "Ese día se ganaron"} ${Ui.cop(total)} con $cap bolsas entre todos los celulares" +
+            (if (horasTrab > 0) ", en ${Ui.num(horasTrab, 1)} horas de trabajo sumando todos (${Ui.cop(total / horasTrab)} por cada hora de celular)" else "") + ".")
+        di(Icono.COPA, Ui.AMARILLO, "La mejor hora fue ${BarrasHoras.rango(pico.h)}: ${Ui.cop(pico.cop)} (${Math.round(pico.cop * 100 / total)} % del día) con ${pico.cap} bolsas.")
         // Mejor bloque de 3 horas seguidas.
         val bloques = (0..21).map { i -> i to hs.subList(i, i + 3).sumOf { it.cop } }
         val mejor = bloques.maxByOrNull { it.second }!!
-        if (hs.count { it.cop > 0 } >= 4) sb.append("\n🔥 Las mejores 3 horas seguidas: de ${BarrasHoras.hora12(mejor.first)} a ${BarrasHoras.hora12((mejor.first + 3) % 24)} (${Ui.cop(mejor.second)}).")
+        val tramo = "de ${horaTexto(mejor.first)} a ${horaTexto((mejor.first + 3) % 24)}"
+        if (hs.count { it.cop > 0 } >= 4) di(Icono.SUBE, Ui.NARANJA, "Las mejores 3 horas seguidas: $tramo (${Ui.cop(mejor.second)}).")
         // Rendimiento por hora trabajada: la hora más rentable puede no ser la de más ganancia si había más celulares.
         val conTiempo = hs.filter { it.horas >= 0.5 }
         val rentable = conTiempo.maxByOrNull { it.cop / it.horas }
         if (rentable != null && rentable.h != pico.h)
-            sb.append("\n⚡ La hora que más dejó por celular fue ${BarrasHoras.rango(rentable.h)}: ${Ui.cop(rentable.cop / rentable.horas)} por hora.")
+            di(Icono.RAYO, Ui.AMARILLO, "La hora que más dejó por celular fue ${BarrasHoras.rango(rentable.h)}: ${Ui.cop(rentable.cop / rentable.horas)} por hora.")
         val flojas = conTiempo.filter { it.cop < (total / horasTrab.coerceAtLeast(0.1)) * it.horas * 0.4 }
-        if (flojas.isNotEmpty()) sb.append("\n🐢 Horas flojas (se trabajó pero cayó poco): ${flojas.joinToString(", ") { BarrasHoras.hora12(it.h) }}.")
+        if (flojas.isNotEmpty()) di(Icono.BAJA, Ui.ROJO, "Horas flojas (se trabajó pero cayó poco): ${flojas.joinToString(", ") { horaTexto(it.h) }.trimEnd('.')}.")
         val sinTrabajo = hs.filter { it.horas < 0.1 }.size
-        if (sinTrabajo in 1..23 && !esHoy) sb.append("\n💤 Hubo $sinTrabajo horas sin ningún celular trabajando.")
+        if (sinTrabajo in 1..23 && !esHoy) di(Icono.PAUSA, Ui.SUAVE, "Hubo $sinTrabajo horas sin ningún celular trabajando.")
         if (cap + perd > 0) {
             val ef = Math.round(cap * 100.0 / (cap + perd))
-            sb.append("\n🎯 Puntería: de cada 100 bolsas se atraparon $ef ($cap atrapadas, $perd se las ganó otro primero).")
+            di(Icono.PUNTERIA, Ui.AZUL, "Puntería: de cada 100 bolsas se atraparon $ef ($cap atrapadas, $perd se las ganó otro primero).")
         }
-        sb.append("\n\n👉 ")
-        sb.append(when {
+        di(Icono.LISTO, Ui.VERDE, when {
             hs.count { it.cop > 0 } < 3 -> "Todavía hay pocos datos; deja los celulares trabajando más horas para ver bien las horas buenas."
-            else -> "Lo que más conviene: tener todos los celulares prendidos de ${BarrasHoras.hora12(mejor.first)} a ${BarrasHoras.hora12((mejor.first + 3) % 24)}, que es cuando más bolsas caen" +
+            else -> "Lo que más conviene: tener todos los celulares prendidos $tramo, que es cuando más bolsas caen" +
                 (if (flojas.isNotEmpty()) ", y si hay que cargar o descansar los celulares, hacerlo en las horas flojas." else ".")
         })
-        if (esHoy) sb.append("\n\n(El día aún no termina: la gráfica se completa a medianoche.)")
-        return sb.toString()
+        if (esHoy) di(Icono.RELOJ, Ui.SUAVE, "El día aún no termina: la gráfica se completa a medianoche.")
+        return r
     }
+
+    private fun horaTexto(h: Int) = BarrasHoras.hora12(h).replace("a", " a. m.").replace("p", " p. m.")
 }
