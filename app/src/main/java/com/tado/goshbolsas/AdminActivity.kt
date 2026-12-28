@@ -60,7 +60,7 @@ class AdminActivity : Activity() {
         cab.addView(LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(c, 12), 0, 0, 0)
             addView(Ui.texto(c, "Panel del jefe", 21f, Ui.TEXTO, true))
-            addView(Ui.texto(c, "Los pesos ya tienen descontado el 10 % del retiro.", 12f, Ui.SUAVE))
+            addView(Ui.texto(c, "Con el 10 % del retiro ya descontado.", 12f, Ui.SUAVE))
         }, LinearLayout.LayoutParams(0, -2, 1f))
         raiz.addView(cab)
         lista = Ui.pantalla(c).apply { setPadding(Ui.dp(c, 16), 0, Ui.dp(c, 16), Ui.dp(c, 28)) }
@@ -269,7 +269,7 @@ class AdminActivity : Activity() {
 
         lista.addView(Ui.boton(c, Icono.CALENDARIO, "Ver otros días en el Calendario") { abrir(Tab.CAL) })
         ayuda("Todos los pesos de este panel ya tienen descontado el 10 % que cobran al retirar: es más o menos lo que te llega. 7.000 monedas = \$2.000 y 1 BC = ${Ui.cop(Stats.COP_POR_BC)} antes del descuento (0,0311 dólares, con el dólar a ${Ui.cop(Trm.pesos)}).")
-        lista.addView(Ui.nota(c, "Actualizado a las ${horaCorta.format(java.util.Date())}. Se actualiza solo cada 30 segundos.", Icono.ACTUALIZAR))
+        lista.addView(Ui.nota(c, "Actualizado a las ${horaCorta.format(java.util.Date()).trimEnd('.')}. Se actualiza solo cada 30 segundos.", Icono.ACTUALIZAR))
     }
 
     /** Nombre, valor y una barra para comparar de un vistazo. */
@@ -507,6 +507,61 @@ class AdminActivity : Activity() {
             "Bueno en la madrugada o cuando hay pocos lives, para no dejar ninguna bolsa escondida abajo. Cada vuelta tarda más.")
         val m = minutos(r.getOrThrow().optString("cambiado"))
         if (m >= 0) lista.addView(Ui.nota(c, "Último cambio: ${if (m < 4) "hace un momento" else hace(m)}.", Icono.RELOJ))
+        tarjetaCoordinacion()
+    }
+
+    // ---------- Celulares en equipo (prender / apagar) ----------
+    private fun tarjetaCoordinacion() {
+        val caja = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        lista.addView(caja)
+        pedirEquipo(caja, null)
+    }
+
+    private fun pedirEquipo(caja: LinearLayout, activar: Boolean?) {
+        caja.removeAllViews()
+        caja.addView(Ui.texto(this, "Consultando celulares en equipo…", 13f, Ui.SUAVE).apply { setPadding(0, Ui.dp(this@AdminActivity, 14), 0, 0) })
+        Thread {
+            val r = try { Result.success(Cuenta.adminEquipo(this, activar)) } catch (t: Throwable) { Result.failure(t) }
+            runOnUiThread { if (!isFinishing && caja.parent != null) pintarEquipo(caja, r) }
+        }.start()
+    }
+
+    private fun pintarEquipo(caja: LinearLayout, r: Result<JSONObject>) {
+        val c = this
+        caja.removeAllViews()
+        val j = r.getOrNull()
+        val on = j?.optBoolean("activo") == true
+        val t = Ui.tarjeta(c, borde = if (on) Ui.VERDE else null)
+        t.addView(LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(Ui.ficha(c, Icono.CELULAR, if (on) Ui.VERDE else Ui.SUAVE, 44))
+            addView(LinearLayout(c).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(Ui.texto(c, "Celulares en equipo", 18f, Ui.TEXTO, true))
+                addView(Ui.texto(c, if (j == null) "No disponible" else if (on) "Prendido" else "Apagado", 13f, if (on) Ui.VERDE else Ui.SUAVE, on))
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+        t.addView(Ui.texto(c, "Cada celular les avisa a los demás dónde hay bolsa y cuánto falta. Los que están libres van a la que más deja, y si hay varias a la vez se reparten.", 14f).apply { setPadding(0, Ui.dp(c, 12), 0, 0) })
+        if (j == null) {
+            t.addView(Ui.nota(c, "No se pudo consultar: ${r.exceptionOrNull()?.message ?: "sin conexión"}. Los celulares siguen trabajando como siempre.", Icono.ALERTA, Ui.AMARILLO))
+            t.addView(Ui.boton(c, "Volver a intentar") { pedirEquipo(caja, null) })
+        } else {
+            if (on) {
+                val ajuste = when (j.optInt("nivel")) {
+                    0 -> "no está llamando a nadie, porque llamar rendía menos que buscar solo. En un rato vuelve a probar"
+                    1 -> "llama hasta 2 celulares a cada bolsa"
+                    2 -> "llama hasta 4 celulares a cada bolsa"
+                    else -> "llama a todos los que estén libres"
+                }
+                t.addView(Ui.fila(c,
+                    Ui.cuadro(c, Icono.ENVIAR, Ui.num(j.optInt("llamadas").toDouble()), "llamadas en 24 h", Ui.AZUL),
+                    Ui.cuadro(c, Icono.BOLSA, Ui.num(j.optInt("ganadas").toDouble()), "bolsas ganadas así", Ui.NARANJA)))
+                t.addView(Ui.nota(c, "Ajuste automático: ahora $ajuste.", Icono.MODO, Ui.VERDE))
+            } else t.addView(Ui.texto(c, "Apagado, cada celular busca por su cuenta, como siempre.", 13f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
+            t.addView(Ui.boton(c, if (on) "Apagar" else "Prender en todos", if (on) Ui.REALCE else Ui.AMARILLO, if (on) Ui.TEXTO else Ui.TINTA) { pedirEquipo(caja, !on) })
+            t.addView(Ui.nota(c, "El cambio llega a todos en unos 2 minutos.", Icono.RELOJ))
+        }
+        caja.addView(t)
     }
 
     private fun cambiarModo(modo: String, nombre: String) {
@@ -605,12 +660,12 @@ class AdminActivity : Activity() {
             val esHoy = ds == hoyS
             val nivel = if (maxDia > 0) (v / maxDia).coerceIn(0.0, 1.0) else 0.0
             val fondo = when {
-                v > 0 -> mezcla(0xFF3A2A86.toInt(), Ui.AMARILLO, nivel)
+                v > 0 -> calor(nivel)
                 futuro || viejo -> Ui.TARJETA
                 else -> Ui.REALCE
             }
             // Sobre las casillas claras la letra va oscura para que se lea bien.
-            val colorTxt = if (v > 0 && nivel > 0.42) Ui.TINTA else if (futuro || viejo) 0xFF6A5CA6.toInt() else Ui.TEXTO
+            val colorTxt = if (v > 0 && nivel > 0.55) Ui.TINTA else if (futuro || viejo) 0xFF6A5CA6.toInt() else Ui.TEXTO
             val conRetiro = (o?.optInt("ret") ?: 0) > 0
             val celda = LinearLayout(c).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
@@ -637,7 +692,7 @@ class AdminActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, Ui.dp(c, 12), 0, 0)
             addView(Ui.texto(c, "Menos", 11.5f, Ui.SUAVE))
             for (i in 0..4) addView(View(c).apply {
-                background = Ui.fondoRedondo(mezcla(0xFF3A2A86.toInt(), Ui.AMARILLO, i / 4.0), Ui.dp(c, 4).toFloat())
+                background = Ui.fondoRedondo(calor(i / 4.0), Ui.dp(c, 4).toFloat())
                 layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 16), Ui.dp(c, 12)).apply { marginStart = Ui.dp(c, if (i == 0) 8 else 3) }
             })
             addView(Ui.texto(c, "Más", 11.5f, Ui.SUAVE).apply { setPadding(Ui.dp(c, 8), 0, Ui.dp(c, 18), 0) })
@@ -656,6 +711,13 @@ class AdminActivity : Activity() {
         }
 
         pintarMeses(datos)
+    }
+
+    /** De violeta (poco) a oro (mucho), pasando por los colores del aro. */
+    private fun calor(t: Double): Int {
+        val col = intArrayOf(0xFF3A2A86.toInt(), 0xFFA23C8E.toInt(), 0xFFFF8A3D.toInt(), Ui.AMARILLO)
+        val p = t.coerceIn(0.0, 1.0) * 3; val i = p.toInt().coerceAtMost(2)
+        return mezcla(col[i], col[i + 1], p - i)
     }
 
     private fun mezcla(a: Int, b: Int, t: Double): Int {
@@ -823,7 +885,7 @@ class AdminActivity : Activity() {
         if (rentable != null && rentable.h != pico.h)
             di(Icono.RAYO, Ui.AMARILLO, "La hora que más dejó por celular fue ${BarrasHoras.rango(rentable.h)}: ${Ui.cop(rentable.cop / rentable.horas)} por hora.")
         val flojas = conTiempo.filter { it.cop < (total / horasTrab.coerceAtLeast(0.1)) * it.horas * 0.4 }
-        if (flojas.isNotEmpty()) di(Icono.BAJA, Ui.ROJO, "Horas flojas (se trabajó pero cayó poco): ${flojas.joinToString(", ") { horaTexto(it.h) }}.")
+        if (flojas.isNotEmpty()) di(Icono.BAJA, Ui.ROJO, "Horas flojas (se trabajó pero cayó poco): ${flojas.joinToString(", ") { horaTexto(it.h) }.trimEnd('.')}.")
         val sinTrabajo = hs.filter { it.horas < 0.1 }.size
         if (sinTrabajo in 1..23 && !esHoy) di(Icono.PAUSA, Ui.SUAVE, "Hubo $sinTrabajo horas sin ningún celular trabajando.")
         if (cap + perd > 0) {

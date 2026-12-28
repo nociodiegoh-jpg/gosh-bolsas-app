@@ -221,7 +221,7 @@ object Ui {
                 addView(texto(c, cop(v * n), tam, TEXTO, true))
                 addView(Barra(c, (v / max).toFloat(), color, mover).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(c, 4) })
             }
-            if (alDia > 0) linea("Si siguen igual", alDia, AMARILLO, 28f)
+            if (alDia > 0) linea("A este ritmo", alDia, AMARILLO, 28f)
             if (sinParar > 0) linea(textoSinParar, sinParar, MORADO, 20f)
         }
         pintar(animar)

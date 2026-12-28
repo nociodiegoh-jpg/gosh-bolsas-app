@@ -38,7 +38,8 @@ abstract class Animada(c: Context, private val mover: Boolean) : View(c) {
 @SuppressLint("ViewConstructor")
 class Aro(c: Context, private val arriba: String, private val valor: Double, private val meta: Double, private val abajo: String, private val desde: Double = 0.0, mover: Boolean = true) : Animada(c, mover) {
     private val pista = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Ui.REALCE }
-    private val lleno = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val lleno = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val inicio = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.ROSA }
     private val punta = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFF6D6.toInt() }
     private val letra = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val caja = RectF()
@@ -53,9 +54,8 @@ class Aro(c: Context, private val arriba: String, private val valor: Double, pri
         val g = 16 * d; val r = h / 2f - 12 * d
         pista.strokeWidth = g; lleno.strokeWidth = g
         caja.set(w / 2f - r, h / 2f - r, w / 2f + r, h / 2f + r)
-        // El color arranca un poco antes para que la punta redonda del comienzo no salga del otro color.
-        lleno.shader = SweepGradient(w / 2f, h / 2f, intArrayOf(Ui.ROSA, Ui.ROSA, 0xFFFF8A3D.toInt(), Ui.AMARILLO, Ui.AMARILLO), floatArrayOf(0f, 0.04f, 0.45f, 0.85f, 1f))
-            .apply { setLocalMatrix(Matrix().apply { setRotate(-102f, w / 2f, h / 2f) }) }
+        lleno.shader = SweepGradient(w / 2f, h / 2f, intArrayOf(Ui.ROSA, 0xFFFF8A3D.toInt(), Ui.AMARILLO), floatArrayOf(0f, 0.5f, 1f))
+            .apply { setLocalMatrix(Matrix().apply { setRotate(-90f, w / 2f, h / 2f) }) }
     }
 
     private fun linea(cv: Canvas, s: String, y: Float, tam: Float, color: Int, negrita: Boolean, ancho: Float) {
@@ -71,6 +71,7 @@ class Aro(c: Context, private val arriba: String, private val valor: Double, pri
         val f = if (meta > 0) (v / meta).coerceIn(0.0, 1.0).toFloat() else 0f
         if (f > 0f) {
             val g = maxOf(f * 360f, 1f)
+            if (f < 0.97f) cv.drawCircle(cx, cy - r, 8 * d, inicio)      // comienzo redondeado
             cv.drawArc(caja, -90f, g, false, lleno)
             val a = Math.toRadians(g - 90.0)
             cv.drawCircle(cx + r * Math.cos(a).toFloat(), cy + r * Math.sin(a).toFloat(), 11 * d, punta)

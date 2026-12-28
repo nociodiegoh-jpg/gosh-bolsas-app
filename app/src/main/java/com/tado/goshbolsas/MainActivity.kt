@@ -184,7 +184,7 @@ class MainActivity : Activity() {
             estimado.addView(Ui.fila(c,
                 Ui.cuadro(c, Icono.RAYO, Ui.cop(pr.copPorHora), "por cada hora", Ui.AMARILLO),
                 Ui.cuadro(c, Icono.RELOJ, "${Ui.num(pr.horasPorDia, 1)} h", "trabaja al día", Ui.AZUL)).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = Ui.dp(c, 16) })
-            estimado.addView(Ui.nota(c, "Calculado con ${Ui.num(pr.horas, 1)} horas de trabajo en ${Ui.num(pr.dias, 1)} días. Mientras más trabaje, más exacto."))
+            estimado.addView(Ui.nota(c, "Calculado con ${Ui.num(pr.horas, 1)} horas de trabajo en ${Ui.num(pr.dias, 1)} ${if (pr.dias < 1.05) "día" else "días"}. Mientras más trabaje, más exacto."))
         } else estimado.addView(Ui.texto(c, "Déjala trabajar al menos 15 minutos y aquí te digo cuánto puedes ganar al día, la semana, el mes y el año.", 15f, Ui.SUAVE))
         estimado.addView(Ui.nota(c, "7.000 monedas = \$2.000 y 1 BC = ${Ui.cop(Stats.COP_POR_BC)} (dólar a ${Ui.cop(Trm.pesos)})", Icono.MONEDA))
     }
