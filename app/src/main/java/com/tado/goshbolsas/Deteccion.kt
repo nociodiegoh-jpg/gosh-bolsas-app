@@ -26,6 +26,22 @@ object Deteccion {
         return null
     }
 
+    /** Aviso de carga completa: una sola vez por carga. Devuelve (hay que avisar ahora, ya avisado).
+     *  Se rearma al desconectarlo y bajar de 93 %, para que un cable flojo no lo repita. */
+    fun avisoLleno(nivel: Int, conectado: Boolean, yaAvisado: Boolean): Pair<Boolean, Boolean> = when {
+        !conectado -> false to (yaAvisado && nivel >= 93)
+        nivel >= 95 && !yaAvisado -> true to true
+        else -> false to yaAvisado
+    }
+
+    /** Altura del botón naranja cuando GOSH entrega la tarjeta entera como un solo botón (pasa en los lives que ya se siguen).
+     *  La tarjeta es la imagen casi cuadrada que va adentro; el botón queda siempre en la misma proporción.
+     *  @param imagenes (centro vertical, ancho, alto) de las imágenes de la tarjeta */
+    fun alturaBoton(centroY: Float, ancho: Int, imagenes: List<Triple<Float, Int, Int>>): Float {
+        val t = imagenes.filter { it.second > ancho * 0.8 && it.third > it.second * 1.05 && it.third < it.second * 1.25 }.minByOrNull { it.second }
+        return if (t != null) t.first + t.third * 0.327f else centroY + ancho * 0.398f
+    }
+
     /** Del resultado solo se anota lo que escribe GOSH (premio o aviso), nunca nombres ni mensajes del chat. */
     fun resumenResultado(texto: String): String {
         val r = texto.lines().map { it.trim() }.dropWhile { !it.startsWith("Obtuviste") && !it.startsWith("¡Buena suerte") }

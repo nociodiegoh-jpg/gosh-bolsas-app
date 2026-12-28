@@ -62,6 +62,11 @@ class BolsaService : AccessibilityService() {
 
     override fun onServiceConnected() {
         log("Servicio conectado")
+        // Por qué se había cerrado la app (un celular se reinició 32 veces en una mañana y no se sabía la causa).
+        if (android.os.Build.VERSION.SDK_INT >= 30) try {
+            (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).getHistoricalProcessExitReasons(packageName, 0, 1).firstOrNull()?.let {
+                log("CIERRE ANTERIOR: motivo ${it.reason}, ${it.description?.take(80) ?: "sin detalle"}, hace ${(System.currentTimeMillis() - it.timestamp) / 1000} s") }
+        } catch (_: Throwable) {}
         // Si algo falla sin capturar, lo dejamos anotado en el registro antes de que Android reinicie el servicio.
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, ex ->
@@ -367,6 +372,9 @@ class BolsaService : AccessibilityService() {
         val textos = nodes.map { txt(it) }
         val isPopup = Deteccion.esBolsa(textos) || (rafaga && Deteccion.hayTitulo(textos))
         if (isPopup) { lastPopupAt = System.currentTimeMillis(); pantallaConocida() }
+        // Recién agendada, la ventana tarda en cerrarse: antes se leía otra vez, sin saber ya de qué live era,
+        // y se deslizaba la pantalla mientras salía ("Varias bolsas en ''").
+        if (now < saliendoHasta && (isPopup || nodes.any { n -> liveMarkers.any { txt(n).startsWith(it) } })) { requestScan(150); return }
         // Solo el popup de resultado de GOSH: "Depositado en tu saldo…" (ganada) o "…ha sido reclamado / Sé más rápido" (perdida).
         // Antes bastaba "Felicidades" u "Obtuviste" y un mensaje del chat con esas palabras dejaba al bot trabado
         // (en el diagnóstico: 115 resultados falsos en 13 s en el live de Dorainjs).
@@ -379,9 +387,13 @@ class BolsaService : AccessibilityService() {
         val resultado = gano || perdio
         if (!isPopup || resultado) { capturarDesde = 0L; pararRafaga() }
         if (resultado) {
+            tocadaAt = 0L; avisoGosh = ""; menorCero = 0L
             if (visTxt != lastResult) {
                 lastResult = visTxt; resultadoAt = now
-                log("RESULTADO: ${Deteccion.resumenResultado(visTxt)}")
+                // GOSH redibuja el resultado 2 o 3 veces: se anota una sola.
+                val resumen = Deteccion.resumenResultado(visTxt)
+                if (resumen != ultimoResumen || now - ultimoResumenAt > 6000) log("RESULTADO: $resumen")
+                ultimoResumen = resumen; ultimoResumenAt = now
                 if (perdio && now - ultimaPerdidaAt > 4000) {
                     ultimaPerdidaAt = now
                     Stats.perdida(this)
@@ -459,7 +471,15 @@ class BolsaService : AccessibilityService() {
         if (isPopup && nodes.any { n -> txt(n).lines().any { recogiendoRx.matches(it.trim()) } }) {
             pararRafaga(); ultimaBolsa = now; requestScan(100); return
         }
-        if (!isPopup) { ultSecs = null; ceroAt = 0L; popupRaroDesde = 0L; cambiosPagina = 0 }
+        if (!isPopup) { ultSecs = null; ceroAt = 0L; popupRaroDesde = 0L; cambiosPagina = 0; menorCero = 0L }
+        // Se tocó la bolsa y la ventana se cerró sin decir si se ganó o se perdió: se anota lo que haya dicho GOSH.
+        if (tocadaAt > 0L) {
+            nodes.firstOrNull { !it.isClickable && avisoGoshRx.containsMatchIn(txt(it)) }?.let { avisoGosh = txt(it).lines().first().take(60) }
+            if (!isPopup && now - tocadaAt > 2500) {
+                log("SIN RESULTADO en '$lastLiveKey' después de tocar la bolsa" + if (avisoGosh.isEmpty()) "" else ": $avisoGosh")
+                tocadaAt = 0L; avisoGosh = ""
+            }
+        }
         if (isPopup) {
             ultimaBolsa = now; aperturasSinPopup = 0; intentoDeslizarPara = ""
             // Varias bolsas en el mismo live salen una al lado de otra: la de la derecha queda casi fuera de la
@@ -480,6 +500,13 @@ class BolsaService : AccessibilityService() {
                 // Un poco arriba del centro: al salir el premio, "Ver lista de recompensas" queda justo donde estaba el centro
                 // del botón, y el último toque de la ráfaga abría esa lista (visto en el diagnóstico).
                 btnY = rb.top + rb.height() * 0.3f
+                // En los lives que ya se siguen, GOSH entrega la tarjeta completa como un solo botón, tan alta como la pantalla:
+                // ese 30 % caía por encima de la tarjeta y la ráfaga no tocaba "Capturar" (visto en el diagnóstico de la 0.22).
+                if (Deteccion.hayTitulo(listOf(txt(btn)))) {
+                    val imgs = (0 until btn.childCount).mapNotNull { i -> btn.getChild(i) }.map { c ->
+                        val r = Rect(); c.getBoundsInScreen(r); Triple(r.exactCenterY(), r.width(), r.height()) }
+                    btnY = Deteccion.alturaBoton(rb.exactCenterY(), rb.width(), imgs)
+                }
                 // Varias bolsas: GOSH a veces pone delante la que abre más tarde. Antes el bot solo miraba esa y se iba,
                 // aunque la de al lado abriera en segundos (603 de unas 8.000 vueltas en 3 días).
                 if (secs != null && !rafaga && cambiosPagina < 6) {
@@ -489,7 +516,12 @@ class BolsaService : AccessibilityService() {
                     // Los demás celulares también se enteran de las bolsas de al lado, cada una con su hora.
                     otras.forEach { if (it.first > 0) equipo.bolsa(lastLiveKey, entrandoA, it.first, if (iconoLive == lastLiveKey) iconoCuantas else 1) }
                     val hora = agenda.entries.firstOrNull { it.key == lastLiveKey || mismoLive(it.key, lastLiveKey) }?.value
+                    // La que abre primero de todas las que se han visto en esta ventana. GOSH a veces cambia de página solo y la
+                    // más pronta deja de verse: antes se anotaba la hora de la otra (visto: abría en 0:47 y se agendó a 2:54).
+                    (otras.map { it.first } + secs).filter { it > 0 }.minOrNull()?.let { val z = now + it * 1000L
+                        if (menorCero < now || z < menorCero) menorCero = z }
                     val adelante = Deteccion.otraPagina(secs, otras, hora?.let { ((it - now) / 1000).toInt() }, pasador(nodes, true) != null)
+                        ?: if (secs > 5 && menorCero < now + (secs - 8) * 1000L) (when { pasador(nodes, false) != null -> false; pasador(nodes, true) != null -> true; else -> null }) else null
                     if (adelante != null) {
                         cambiosPagina++; ultSecs = null; ceroAt = 0L
                         log("Varias bolsas en '$lastLiveKey': esta abre en ${mmss(secs)}, paso a la de al lado")
@@ -506,10 +538,11 @@ class BolsaService : AccessibilityService() {
                     equipo.bolsa(lastLiveKey, entrandoA, secs, if (iconoLive == lastLiveKey) iconoCuantas else 1)
                     // Contador largo: mejor ir a buscar otras bolsas y volver a tiempo (ver "agenda").
                     if (debeSalirAEsperar(now, secs)) {
-                        agenda[lastLiveKey] = ceroAt
+                        val abre = if (menorCero > now + 5_000 && menorCero < ceroAt) menorCero else ceroAt
+                        agenda[lastLiveKey] = abre
                         if (entrandoA.isNotEmpty()) aliasTarjeta[lastLiveKey] = entrandoA
-                        log("AGENDA: '$lastLiveKey' abre en ${mmss(secs)}; busco otras bolsas y vuelvo a tiempo")
-                        pararRafaga(); ultSecs = null; ceroAt = 0L
+                        log("AGENDA: '$lastLiveKey' abre en ${mmss(((abre - now) / 1000).toInt())}; busco otras bolsas y vuelvo a tiempo")
+                        pararRafaga(); ultSecs = null; ceroAt = 0L; menorCero = 0L; saliendoHasta = now + 1200; tocadaAt = 0L
                         nodes.firstOrNull { txt(it) == "Cerrar" }?.let { tap(it) }
                         h.postDelayed({ try { if (Prefs.auto(this) && rootInActiveWindow?.packageName?.toString() == GOSH) performGlobalAction(GLOBAL_ACTION_BACK) } catch (_: Throwable) {} }, 350)
                         volviALista(); lastSwipe = now
@@ -529,11 +562,11 @@ class BolsaService : AccessibilityService() {
                             log("Capturar no respondió en '$lastLiveKey', cierro con la X")
                             requestScan(500); return
                         }
-                        if (now - lastClick > 50) { lastClick = now; tocoCapturar = true; tap(btn); log("TOQUE: '${txt(btn).lines().last()}'") }
+                        if (now - lastClick > 50) { lastClick = now; tocoCapturar = true; tocadaAt = now; avisoGosh = ""; tocarBolsa(btn); log("TOQUE: '${txt(btn).lines().last()}'") }
                         requestScan(50)
                     }
                     secs <= 4 -> {                          // desde 4 s antes: tocar seguido para no perder ni un segundo
-                        if (now - lastClick > 90) { lastClick = now; tocoCapturar = true; tap(btn) }
+                        if (now - lastClick > 90) { lastClick = now; tocoCapturar = true; if (secs <= 1) tocadaAt = now; tocarBolsa(btn) }
                         requestScan(if (secs <= 1) 20 else 40)
                     }
                     else -> requestScan(if (secs <= 8) 100 else if (secs <= 15) 300 else 1000)
@@ -564,7 +597,7 @@ class BolsaService : AccessibilityService() {
         if (!inLive) {
             // En la lista: lo que se sepa del live anterior ya no vale. Antes, al volver a un live agendado,
             // se seguía usando la hora de la primera visita y salía al instante ("SIN ICONO" con "Cargando…").
-            if (enLista) lastLiveKey = ""
+            if (enLista) { lastLiveKey = ""; saliendoHasta = 0L }
             if (enLista) { pantallaConocida(); if (Prefs.saltar(this)) scanList(nodes, screen, now) }
             else if (Prefs.saltar(this)) recuperar(nodes, screen, now, tabVivo, filtrosVivo)
             return
@@ -747,6 +780,12 @@ class BolsaService : AccessibilityService() {
     private val recogiendoRx = Regex("^Recogiendo[.…]*$")
     private var ultimaPerdidaAt = 0L
     private var cambiosPagina = 0
+    private var saliendoHasta = 0L                         // se acaba de agendar la bolsa y se está saliendo del live
+    private var menorCero = 0L                             // la bolsa que abre primero entre las vistas en esta ventana
+    private var tocadaAt = 0L                              // último toque a la bolsa que aún no tiene resultado
+    private var avisoGosh = ""
+    private val avisoGoshRx = Regex("^(No puedes reclamar|No se pudo|Sin conexión|Ya has reclamado|Ya reclamaste)")   // los mensajes del chat son tocables: no cuentan
+    private var ultimoResumen = ""; private var ultimoResumenAt = 0L
     private var cerradaAt = 0L
 
     /** El "pasador" de bolsas: el nodo desplazable que contiene los popups (no la lista ni el live), si aún puede moverse hacia ese lado. */
@@ -784,7 +823,7 @@ class BolsaService : AccessibilityService() {
             try { gesture(Path().apply { moveTo(btnX, btnY) }, 1) } catch (_: Throwable) {}
             // Además, cada 3 toques, el clic directo de accesibilidad sobre el botón (llega sin pasar por la pantalla).
             if (++rafagaN % 3 == 0) try { btnNodo?.performAction(AccessibilityNodeInfo.ACTION_CLICK) } catch (_: Throwable) {}
-            tocoCapturar = true
+            tocoCapturar = true; tocadaAt = now
             h.postDelayed(this, 35)
         }
     }
@@ -817,7 +856,7 @@ class BolsaService : AccessibilityService() {
     /** Deja todo listo para empezar de cero (al encender desde el botón flotante). */
     private fun reiniciar() {
         accion = Accion.NADA; claveAntes = ""; pasosSubiendo = 0; finIntentos = 0; agenda.clear(); aliasTarjeta.clear(); llamadas.clear()
-        capturarDesde = 0L; lastResult = ""; lastLiveKey = ""; intentosEntrar.clear(); deslizadas = 0; ultimoTick = 0L; vistosDesdeRecarga.clear(); vacios.clear(); pantallaConocida()
+        capturarDesde = 0L; tocadaAt = 0L; menorCero = 0L; saliendoHasta = 0L; lastResult = ""; lastLiveKey = ""; intentosEntrar.clear(); deslizadas = 0; ultimoTick = 0L; vistosDesdeRecarga.clear(); vacios.clear(); pantallaConocida()
     }
 
     // ===== 3) Lista "EN VIVO" =====
@@ -1005,6 +1044,12 @@ class BolsaService : AccessibilityService() {
         if (n.isClickable && n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
         val r = Rect(); n.getBoundsInScreen(r)
         gesture(Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }, 40)
+    }
+
+    /** Toca el botón de la bolsa: clic directo si GOSH lo acepta; si no, justo sobre el botón naranja. */
+    private fun tocarBolsa(n: AccessibilityNodeInfo) {
+        if (n.isClickable && n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
+        gesture(Path().apply { moveTo(btnX, btnY) }, 40)
     }
 
     private fun swipeUp(s: Rect) {

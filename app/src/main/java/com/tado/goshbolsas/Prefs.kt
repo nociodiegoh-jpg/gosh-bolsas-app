@@ -11,6 +11,8 @@ object Prefs {
     fun autoUpdate(c: Context) = c.getSharedPreferences(NAME, 0).getBoolean("auto_update", true)
     fun setAutoUpdate(c: Context, v: Boolean) = c.getSharedPreferences(NAME, 0).edit().putBoolean("auto_update", v).apply()
     // Apagado por defecto: guardar la pantalla cada 1,5 s cargaba mucho los celulares sencillos.
+    fun avisoLleno(c: Context) = c.getSharedPreferences(NAME, 0).getBoolean("aviso_lleno", false)
+    fun setAvisoLleno(c: Context, v: Boolean) { c.getSharedPreferences(NAME, 0).edit().putBoolean("aviso_lleno", v).apply() }
     fun alarmaBateria(c: Context) = c.getSharedPreferences(NAME, 0).getBoolean("alarma_bateria", true)
     fun setAlarmaBateria(c: Context, v: Boolean) = c.getSharedPreferences(NAME, 0).edit().putBoolean("alarma_bateria", v).apply()
     // Salir a buscar otras bolsas mientras un contador largo corre, y volver a tiempo.

@@ -23,13 +23,17 @@ import java.util.Locale
  * Alarma de batería: si baja de 15 % y no está cargando (con la app encendida), dice "¡Cárgame!" en voz alta
  * cada pocos segundos y muestra un aviso arriba de la pantalla (no tapa los toques de GOSH).
  * Apenas se conecta el cargador, se calla y se quita el aviso.
+ * Al llegar a 95 % con el cargador puesto dice una sola vez "¡Desconéctame! Ya me cargué" y muestra un aviso verde,
+ * que se quita al desconectarlo (o a los 10 minutos).
  */
 class Bateria(private val s: android.accessibilityservice.AccessibilityService, private val log: (String) -> Unit) {
     private val h = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
     private var ttsListo = false
     private var aviso: TextView? = null
+    private var avisoRojo = false
     private var sonando = false
+    private var conectado = false
     var nivel = 100; private set
     var cargando = true; private set
 
@@ -54,6 +58,8 @@ class Bateria(private val s: android.accessibilityservice.AccessibilityService, 
         val st = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
         cargando = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL ||
             i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+        conectado = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+        leido = l >= 0
     }
 
     /** Se llama al cambiar la batería y al prender/apagar la app. */
@@ -62,6 +68,27 @@ class Bateria(private val s: android.accessibilityservice.AccessibilityService, 
         if (debe && !sonando) { sonando = true; log("Batería $nivel %: pidiendo que lo carguen"); h.post(bucle) }
         else if (!debe && sonando) { if (cargando) log("Cargador conectado, alarma apagada"); parar() }
         else if (debe) pintar()
+        revisarLleno()
+    }
+
+    private var leido = false
+    private val quitarLleno = Runnable { if (!avisoRojo) quitarAviso() }
+    private fun revisarLleno() {
+        if (!leido) return
+        val activo = Prefs.alarmaBateria(s) && Prefs.auto(s)
+        val antes = Prefs.avisoLleno(s)
+        // Apagada, no avisa ni gasta el aviso de esta carga; desconectarlo sí lo rearma siempre.
+        val (avisar, ya) = if (activo || !conectado) Deteccion.avisoLleno(nivel, conectado, antes) else false to antes
+        if (ya != antes) Prefs.setAvisoLleno(s, ya)
+        if (avisar) {
+            log("Batería $nivel %: pidiendo que lo desconecten")
+            pintar("🔋 ¡DESCONÉCTAME!  Batería $nivel %\nYa me cargué", false)
+            hablar("¡Desconéctame! Ya me cargué. ¡Desconéctame! Ya me cargué")
+            h.removeCallbacks(quitarLleno); h.postDelayed(quitarLleno, 600_000)
+        } else if ((!conectado || !activo) && aviso != null && !avisoRojo) {
+            try { tts?.stop() } catch (_: Throwable) {}
+            quitarAviso()
+        }
     }
 
     private val bucle = object : Runnable {
@@ -75,24 +102,32 @@ class Bateria(private val s: android.accessibilityservice.AccessibilityService, 
     private fun parar() {
         sonando = false; h.removeCallbacks(bucle)
         try { tts?.stop() } catch (_: Throwable) {}
+        quitarAviso()
+    }
+
+    private fun quitarAviso() {
+        h.removeCallbacks(quitarLleno)
         aviso?.let { v -> try { (s.getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeView(v) } catch (_: Throwable) {} }
         aviso = null
     }
 
-    private fun hablar() {
+    private var frase = ""
+    private fun hablar(texto: String = "¡Cárgame! ¡Cárgame! Me queda $nivel por ciento de batería") {
+        frase = texto
         if (tts == null) {
             tts = TextToSpeech(s) { st ->
                 ttsListo = st == TextToSpeech.SUCCESS
-                if (ttsListo) try {
+                if (!ttsListo) pitido()                       // sin voz instalada: al menos suena
+                else if (sonando || aviso != null) try {
                     tts?.language = Locale("es", "CO")
                     tts?.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                    hablar()
+                    hablar(frase)
                 } catch (_: Throwable) {}
             }
             return
         }
-        if (ttsListo) try { tts?.speak("¡Cárgame! ¡Cárgame! Me queda $nivel por ciento de batería", TextToSpeech.QUEUE_FLUSH, null, "carga") }
+        if (ttsListo) try { tts?.speak(texto, TextToSpeech.QUEUE_FLUSH, null, "carga") }
             catch (_: Throwable) { pitido() }
         else pitido()
     }
@@ -102,8 +137,9 @@ class Bateria(private val s: android.accessibilityservice.AccessibilityService, 
         try { if (tono == null) tono = ToneGenerator(AudioManager.STREAM_ALARM, 100); tono?.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 1500) } catch (_: Throwable) {}
     }
 
-    private fun pintar() {
-        val texto = "🔋 ¡CÁRGAME!  Batería $nivel %\nConecta el cargador para que siga trabajando"
+    private fun pintar(texto: String = "🔋 ¡CÁRGAME!  Batería $nivel %\nConecta el cargador para que siga trabajando", rojo: Boolean = true) {
+        if (aviso != null && rojo != avisoRojo) quitarAviso()
+        avisoRojo = rojo
         aviso?.let { it.text = texto; return }
         try {
             val wm = s.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -111,7 +147,7 @@ class Bateria(private val s: android.accessibilityservice.AccessibilityService, 
             val tv = TextView(s).apply {
                 text = texto; setTextColor(Color.WHITE); textSize = 16f; gravity = Gravity.CENTER
                 setPadding((16 * d).toInt(), (12 * d).toInt(), (16 * d).toInt(), (12 * d).toInt())
-                background = GradientDrawable().apply { setColor(0xEED32F2F.toInt()); cornerRadius = 16 * d }
+                background = GradientDrawable().apply { setColor((if (rojo) 0xEED32F2F else 0xEE2E7D32).toInt()); cornerRadius = 16 * d }
             }
             val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,

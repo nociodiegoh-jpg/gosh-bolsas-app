@@ -545,7 +545,7 @@ class AdminActivity : Activity() {
         })
         t.addView(Ui.texto(c, "Cada celular les avisa a los demás dónde hay bolsa y cuánto falta. Si hay bolsas en muchos lives se reparten; si un live tiene muchas, llama a más.", 14f).apply { setPadding(0, Ui.dp(c, 12), 0, 0) })
         if (j == null) {
-            t.addView(Ui.nota(c, "No se pudo consultar: ${r.exceptionOrNull()?.message ?: "sin conexión"}. Los celulares siguen trabajando como siempre.", Icono.ALERTA, Ui.AMARILLO))
+            t.addView(Ui.nota(c, "No se pudo consultar en este momento. Revisa el internet y vuelve a intentar en un minuto. Los celulares siguen trabajando como siempre.", Icono.ALERTA, Ui.AMARILLO))
             t.addView(Ui.boton(c, "Volver a intentar") { pedirEquipo(caja, null) })
         } else {
             if (on) {

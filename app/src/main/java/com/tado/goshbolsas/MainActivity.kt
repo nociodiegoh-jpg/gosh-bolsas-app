@@ -58,7 +58,7 @@ class MainActivity : Activity() {
         aj.addView(swAuto)
         aj.addView(sw("Buscar bolsas en la lista EN VIVO", Prefs.saltar(c)) { Prefs.setSaltar(c, it) })
         aj.addView(sw("Mientras un contador es largo, buscar otras bolsas y volver a tiempo", Prefs.agenda(c)) { Prefs.setAgenda(c, it) })
-        aj.addView(sw("Alarma \"¡Cárgame!\" con menos de 15 % de batería", Prefs.alarmaBateria(c)) { Prefs.setAlarmaBateria(c, it) })
+        aj.addView(sw("Avisos de batería: \"¡Cárgame!\" con menos de 15 % y \"¡Desconéctame!\" al llegar a 95 %", Prefs.alarmaBateria(c)) { Prefs.setAlarmaBateria(c, it) })
         aj.addView(sw("Actualizarse sola (sin preguntar)", Prefs.autoUpdate(c)) { Prefs.setAutoUpdate(c, it) })
         aj.addView(sw("Modo diagnóstico (solo si te lo piden)", Prefs.diag(c)) { Prefs.setDiag(c, it) })
         aj.addView(sw("Capturas de pantalla para diagnóstico (cada 5 min, máx. 250)", Prefs.capturas(c)) { Prefs.setCapturas(c, it) })
