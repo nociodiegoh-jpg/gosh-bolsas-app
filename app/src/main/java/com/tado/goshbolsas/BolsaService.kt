@@ -75,6 +75,7 @@ class BolsaService : AccessibilityService() {
         h.postDelayed(envioRunnable, 30_000)
         h.postDelayed(capturaRunnable, 60_000)
         try { bateria.iniciar() } catch (_: Throwable) {}
+        equipo.iniciar()
     }
 
     // Envía capturas y registro de la cuenta al servidor cada 2 minutos.
@@ -175,7 +176,7 @@ class BolsaService : AccessibilityService() {
         log("Instalador: toqué '${txt(b)}'")
     }
 
-    override fun onDestroy() { try { bateria.detener() } catch (_: Throwable) {}; log("Servicio detenido por Android"); io.shutdown(); h.removeCallbacks(updRunnable); h.removeCallbacks(instalarRunnable); h.removeCallbacks(envioRunnable); h.removeCallbacks(capturaRunnable); hideOverlay(); super.onDestroy() }
+    override fun onDestroy() { equipo.detener(); try { bateria.detener() } catch (_: Throwable) {}; log("Servicio detenido por Android"); io.shutdown(); h.removeCallbacks(updRunnable); h.removeCallbacks(instalarRunnable); h.removeCallbacks(envioRunnable); h.removeCallbacks(capturaRunnable); hideOverlay(); super.onDestroy() }
 
     // ---------- Botón flotante (encender / apagar) ----------
     private var overlay: TextView? = null
@@ -346,6 +347,7 @@ class BolsaService : AccessibilityService() {
                     ultimaPerdidaAt = now
                     Stats.perdida(this)
                     log("PERDIDA: otro la reclamó primero en '$lastLiveKey'")
+                    equipo.resultado(lastLiveKey, false, null, null, fueLlamado())
                 }
                 if (gano) {
                     // El tipo solo se sabe cuando aparece "Depositado en … saldo BC / saldo de monedas".
@@ -368,6 +370,7 @@ class BolsaService : AccessibilityService() {
                             Stats.sumar(this, esBC, cant)
                             io.execute { Cuenta.encolar(this, "captura", null, if (esBC) "bc" else "monedas", cant) }
                             log("GANADO: ${Stats.fmt(cant)} ${if (esBC) "BC" else "monedas"}")
+                            equipo.resultado(lastLiveKey, true, if (esBC) "bc" else "monedas", cant, fueLlamado())
                         }
                     }
                 }
@@ -447,6 +450,7 @@ class BolsaService : AccessibilityService() {
                 if (secs != null) {
                     // Momento exacto en que el contador cambia de número = ese número de segundos para llegar a 0.
                     if (secs != ultSecs) { ceroAt = now + secs * 1000L; ultSecs = secs }
+                    equipo.bolsa(lastLiveKey, entrandoA, secs)
                     if (lastLiveKey.isNotEmpty()) agenda.remove(lastLiveKey)
                     // Contador largo: mejor ir a buscar otras bolsas y volver a tiempo (ver "agenda").
                     if (debeSalirAEsperar(now, secs)) {
@@ -563,6 +567,7 @@ class BolsaService : AccessibilityService() {
                 val arriba = nodes.filter { val r = Rect(); it.getBoundsInScreen(r); r.top < screen.height() * 0.4 && r.left < screen.width() * 0.4 && txt(it).isNotEmpty() }
                     .take(12).joinToString(" | ") { val r = Rect(); it.getBoundsInScreen(r); "${txt(it).replace("\n", "/").take(25)}${if (it.isClickable) "*" else ""}@${r.left},${r.top},${r.width()}" }
                 log("SIN ICONO en '$live': $arriba")
+                equipo.vacio(live)
             }
             marcarVisitado(live, now)
             performGlobalAction(GLOBAL_ACTION_BACK)
@@ -587,6 +592,30 @@ class BolsaService : AccessibilityService() {
         val vencidos = agenda.filter { now - it.value > 5_000 }.keys
         vencidos.forEach { agenda.remove(it); aliasTarjeta.remove(it); log("AGENDA: no alcancé a volver a '$it'") }
         return agenda.filter { it.value - now <= VOLVER_MS }.minByOrNull { it.value }?.key
+    }
+
+    // ---------- Celulares en equipo ----------
+    // Una llamada de otro celular entra en la agenda como si este hubiera visto la bolsa: va por el mismo camino
+    // de siempre (volver 40 s antes). Con el sistema apagado nada de esto se usa.
+    private val llamadas = HashMap<String, Long>()         // live al que lo llamaron -> hora en que abre
+    private val equipo by lazy { Equipo(this, h, { log(it) },
+        trabajando = { Prefs.auto(this) && Prefs.saltar(this) && System.currentTimeMillis() - lastGoshEvent < 30_000 },
+        libre = { System.currentTimeMillis() - lastPopupAt > 5_000 },
+        ocupado = { val now = SystemClock.uptimeMillis(); (agenda.values + ceroAt).filter { it > now }.map { ((it - now) / 1000).toInt() } },
+        alLlamar = { live, tarjeta, abre ->
+            if (agenda.keys.none { mismoLive(it, live) }) {
+                llamadas.values.removeAll { SystemClock.uptimeMillis() - it > 60_000 }
+                agenda[live] = abre; llamadas[live] = abre
+                if (tarjeta.isNotEmpty()) aliasTarjeta[live] = tarjeta
+                log("EQUIPO: me llaman a '$live' (abre en ${mmss(((abre - SystemClock.uptimeMillis()) / 1000).toInt())})")
+            }
+        },
+        alApagar = { llamadas.keys.forEach { agenda.remove(it); aliasTarjeta.remove(it) }; llamadas.clear() }) }
+    /** ¿La bolsa que se acaba de abrir es la de una llamada? */
+    private fun fueLlamado(): Boolean {
+        val now = SystemClock.uptimeMillis()
+        val k = llamadas.entries.firstOrNull { mismoLive(it.key, lastLiveKey) && Math.abs(now - it.value) < 30_000 }?.key ?: return false
+        llamadas.remove(k); return true
     }
 
     /** ¿Conviene dejar esta bolsa para después? Solo si el contador es largo y no hay otra agendada que choque. */
@@ -662,7 +691,7 @@ class BolsaService : AccessibilityService() {
 
     /** Deja todo listo para empezar de cero (al encender desde el botón flotante). */
     private fun reiniciar() {
-        accion = Accion.NADA; claveAntes = ""; pasosSubiendo = 0; finIntentos = 0; agenda.clear(); aliasTarjeta.clear()
+        accion = Accion.NADA; claveAntes = ""; pasosSubiendo = 0; finIntentos = 0; agenda.clear(); aliasTarjeta.clear(); llamadas.clear()
         capturarDesde = 0L; lastResult = ""; lastLiveKey = ""; intentosEntrar.clear(); deslizadas = 0; ultimoTick = 0L; vistosDesdeRecarga.clear()
     }
 
@@ -733,7 +762,7 @@ class BolsaService : AccessibilityService() {
     }
 
     private fun libre(nombre: String, now: Long) =
-        (visitados[nombre]?.let { now - it > 60000 } ?: true) && agenda.keys.none { mismoLive(it, nombre) }
+        (visitados[nombre]?.let { now - it > 60000 } ?: true) && agenda.keys.none { mismoLive(it, nombre) } && !equipo.saltar(nombre)
 
     private fun decidirLista(cards: List<Tarjeta>, cargando: Boolean, screen: Rect, navTop: Int, lista: AccessibilityNodeInfo?) {
         val now = SystemClock.uptimeMillis()

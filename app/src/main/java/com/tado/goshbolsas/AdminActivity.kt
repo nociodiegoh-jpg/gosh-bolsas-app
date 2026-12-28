@@ -429,6 +429,51 @@ class AdminActivity : Activity() {
             "👍 Bueno para: la madrugada o cuando hay pocos lives, para no dejar ninguna bolsa escondida abajo. Cada vuelta tarda más.")
         val m = minutos(r.getOrThrow().optString("cambiado"))
         if (m >= 0) lista.addView(Ui.texto(c, "Último cambio: ${if (m < 4) "hace un momento" else hace(m)}.", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 12), 0, 0) })
+        tarjetaCoordinacion()
+    }
+
+    // ---------- 🤝 Celulares en equipo (prender / apagar) ----------
+    private fun tarjetaCoordinacion() {
+        val caja = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        lista.addView(caja)
+        pedirEquipo(caja, null)
+    }
+
+    private fun pedirEquipo(caja: LinearLayout, activar: Boolean?) {
+        caja.removeAllViews()
+        caja.addView(Ui.texto(this, "Consultando celulares en equipo…", 13f, Ui.SUAVE).apply { setPadding(0, Ui.dp(this@AdminActivity, 14), 0, 0) })
+        Thread {
+            val r = try { Result.success(Cuenta.adminEquipo(this, activar)) } catch (t: Throwable) { Result.failure(t) }
+            runOnUiThread { if (!isFinishing && caja.parent != null) pintarEquipo(caja, r) }
+        }.start()
+    }
+
+    private fun pintarEquipo(caja: LinearLayout, r: Result<JSONObject>) {
+        val c = this
+        caja.removeAllViews()
+        val j = r.getOrNull()
+        val on = j?.optBoolean("activo") == true
+        val t = Ui.tarjeta(c, if (on) 0xFF0F2A1C.toInt() else Ui.TARJETA, if (on) Ui.VERDE else 0xFF2B3440.toInt())
+        t.addView(Ui.texto(c, "🤝 Celulares en equipo: ${if (j == null) "no disponible" else if (on) "PRENDIDO" else "APAGADO"}", 19f, if (on) Ui.VERDE else Ui.TEXTO, true))
+        t.addView(Ui.texto(c, "Cada celular les avisa a los demás dónde hay bolsa y cuánto falta. Los que están libres van a la que más deja, y si hay varias a la vez se reparten.", 15f).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
+        if (j == null) {
+            t.addView(Ui.texto(c, "No se pudo consultar: ${r.exceptionOrNull()?.message ?: "sin conexión"}. Los celulares siguen trabajando como siempre.", 13f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 6), 0, 0) })
+            t.addView(Ui.boton(c, "Volver a intentar", Ui.VERDE, 0xFF052E16.toInt()) { pedirEquipo(caja, null) })
+        } else {
+            if (on) {
+                val ajuste = when (j.optInt("nivel")) {
+                    0 -> "no está llamando a nadie, porque llamar rendía menos que buscar solo. En un rato vuelve a probar"
+                    1 -> "llama hasta 2 celulares a cada bolsa"
+                    2 -> "llama hasta 4 celulares a cada bolsa"
+                    else -> "llama a todos los que estén libres"
+                }
+                t.addView(Ui.texto(c, "Ajuste automático: ahora $ajuste.", 14f).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
+                t.addView(Ui.texto(c, "Últimas 24 horas: ${j.optInt("llamadas")} llamadas y ${j.optInt("ganadas")} bolsas ganadas por esas llamadas.", 14f).apply { setPadding(0, Ui.dp(c, 4), 0, 0) })
+            } else t.addView(Ui.texto(c, "Apagado, cada celular busca por su cuenta, como siempre.", 13f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 6), 0, 0) })
+            t.addView(Ui.boton(c, if (on) "Apagar" else "Prender en todos", if (on) 0xFF374151.toInt() else Ui.VERDE, if (on) Ui.TEXTO else 0xFF052E16.toInt()) { pedirEquipo(caja, !on) })
+            t.addView(Ui.texto(c, "El cambio llega a todos en unos 2 minutos.", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 6), 0, 0) })
+        }
+        caja.addView(t)
     }
 
     private fun cambiarModo(modo: String, nombre: String) {
