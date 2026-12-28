@@ -210,7 +210,8 @@ begin
   if not public._es_admin(p_token) then raise exception 'Solo el administrador'; end if;
   if p_activo is not null then
     if p_activo and (select valor from public.config where clave = 'equipo') <> 'on' then
-      delete from public.equipo_bolsas; delete from public.equipo_vacios;
+      -- El "where" es obligatorio: Supabase rechaza un delete sin él cuando llama la app.
+      delete from public.equipo_bolsas where true; delete from public.equipo_vacios where true;
       update public.config set valor = '2', cambiado = now() where clave = 'equipo_nivel';
     end if;
     update public.config set valor = case when p_activo then 'on' else 'off' end, cambiado = now() where clave = 'equipo';

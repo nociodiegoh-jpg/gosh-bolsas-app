@@ -1,4 +1,8 @@
--- Prueba en una base local y vacía (nunca en la de verdad): psql -v ON_ERROR_STOP=1 -f servidor/prueba_equipo.sql
+-- Prueba en una base local y vacía (nunca en la de verdad):
+--   PGOPTIONS='-c session_preload_libraries=safeupdate' psql -v ON_ERROR_STOP=1 -f servidor/prueba_equipo.sql
+-- safeupdate (github.com/eradman/pg-safeupdate) es la protección que Supabase pone a lo que llama la app:
+-- rechaza todo DELETE o UPDATE sin WHERE. Sin ella la prueba pasa aunque la app falle.
+do $$ begin assert current_setting('safeupdate.enabled', true) = 'on', 'falta cargar safeupdate'; end $$;
 create role anon; create role authenticated; create schema extensions; create extension pgcrypto schema extensions;
 create table cuentas(id uuid primary key default gen_random_uuid(), usuario text unique, clave_hash text default '', token_hash text, es_admin boolean default false);
 create table config(clave text primary key, valor text not null, cambiado timestamptz not null default now());
@@ -29,33 +33,33 @@ begin
   for i in 4..9 loop perform equipo('t'||i, true); end loop;
   select count(*) into n from equipo_idas where llamado; assert n = 4, 'tope nivel 2: '||n;
   -- dos bolsas a la vez: se reparten
-  update config set valor='3' where clave='equipo_nivel'; delete from equipo_idas; delete from equipo_bolsas;
+  update config set valor='3' where clave='equipo_nivel'; delete from equipo_idas where true; delete from equipo_bolsas where true;
   perform equipo('t1', false, '{}', '[{"t":"bolsa","live":"A","en":120},{"t":"bolsa","live":"B","en":125}]');
   for i in 2..9 loop perform equipo('t'||i, true); end loop;
   select count(*) filter (where live='a'), count(*) filter (where live='b') into a, z from equipo_idas where llamado; assert a = 4 and z = 4, 'reparto '||a||' '||z;
   -- muy tarde para llegar: no llama
-  delete from equipo_bolsas; delete from equipo_idas; perform equipo('t1', false, '{}', '[{"t":"bolsa","live":"C","en":30}]');
+  delete from equipo_bolsas where true; delete from equipo_idas where true; perform equipo('t1', false, '{}', '[{"t":"bolsa","live":"C","en":30}]');
   assert equipo('t2', true)->>'ir' is null, 'tarde';
   -- un live con 4 bolsas y otro con 1 a la misma hora: el de 4 llama a más, y no se queda con todos
-  update config set valor='3' where clave='equipo_nivel'; delete from equipo_bolsas; delete from equipo_idas;
+  update config set valor='3' where clave='equipo_nivel'; delete from equipo_bolsas where true; delete from equipo_idas where true;
   perform equipo('t1', false, '{}', '[{"t":"bolsa","live":"Muchas","en":120,"n":4},{"t":"bolsa","live":"Una","en":122,"n":1}]');
   for i in 2..10 loop perform equipo('t'||i, true); end loop;
   select count(*) filter (where live='muchas'), count(*) filter (where live='una') into a, z from equipo_idas where llamado;
   assert a > z and a + z = 9, 'muchas '||a||' una '||z;
   -- cuatro bolsas del mismo live con hora conocida cuentan como cuatro, sin repetir la que ya se sabía
-  delete from equipo_bolsas; delete from equipo_idas;
+  delete from equipo_bolsas where true; delete from equipo_idas where true;
   perform equipo('t1', false, '{}', '[{"t":"bolsa","live":"M","en":100},{"t":"bolsa","live":"M","en":115},{"t":"bolsa","live":"M","en":130},{"t":"bolsa","live":"M","en":101}]');
   assert (admin_equipo('t1')->>'bolsas')::int = 3 and (admin_equipo('t1')->>'lives')::int = 1 and (admin_equipo('t1')->>'celulares')::int = 10, 'momento '||admin_equipo('t1');
   -- nivel 2 y un live con 3 bolsas: caben más de 4
   update config set valor='2' where clave='equipo_nivel'; for i in 2..10 loop perform equipo('t'||i, true); end loop;
-  assert (select count(*) from equipo_idas where llamado) = 9, 'tope por bolsa'; delete from equipo_bolsas; delete from equipo_idas;
+  assert (select count(*) from equipo_idas where llamado) = 9, 'tope por bolsa'; delete from equipo_bolsas where true; delete from equipo_idas where true;
   -- vacíos: 3 avisos de otros, y se borran si alguien ve bolsa
   for i in 2..4 loop perform equipo('t'||i, false, '{}', '[{"t":"vacio","live":"Seco"}]'); end loop;
   assert equipo('t5')->'vacios'->0->>'live' = 'seco', 'vacio'; assert jsonb_array_length(equipo('t2')->'vacios') = 0, 'cuenta el propio';
   perform equipo('t2', false, '{}', '[{"t":"resultado","live":"Seco","gano":true,"moneda":"bc","cantidad":0.5}]');
   assert jsonb_array_length(equipo('t5')->'vacios') = 0, 'se borra'; assert (select valor from equipo_resultados limit 1) = 184.5, 'bc';
   -- ajuste: llamadas que rinden menos que trabajar solo -> baja; que rinden más -> sube; en 0 vuelve a probar
-  delete from equipo_resultados; delete from equipo_idas;
+  delete from equipo_resultados where true; delete from equipo_idas where true;
   insert into equipo_resultados(cuenta_id,live,gano,valor) select id,'x',true,8000 from cuentas;
   insert into equipo_idas(cuenta_id,live,abre,llamado) select id,'x',now()-interval '5 minutes',true from cuentas, generate_series(1,2);
   update config set valor='2', cambiado=now()-interval '31 minutes' where clave='equipo_nivel'; perform equipo('t2');
@@ -69,11 +73,11 @@ begin
   r := admin_equipo('t1'); assert (r->>'llamadas')::int = 20 and (r->>'ganadas')::int = 20, 'panel '||r;
   assert not (admin_equipo('t1', false)->>'activo')::boolean, 'apaga'; assert equipo('t2', true) = '{"activo": false}', 'apagado al final';
   -- queda anotado en qué momento se decidió y cuánto dejó; los de control no reciben llamada
-  perform admin_equipo('t1', true); delete from equipo_idas; delete from equipo_bolsas; update config set valor='1' where clave='equipo_control';
+  perform admin_equipo('t1', true); delete from equipo_idas where true; delete from equipo_bolsas where true; update config set valor='1' where clave='equipo_control';
   perform equipo('t1', false, '{}', '[{"t":"bolsa","live":"Q","en":60,"n":2}]'); assert equipo('t2', true)->>'ir' is null, 'control';
   assert (select control and not llamado from equipo_idas where cuenta_id=(select id from cuentas where usuario='c2')), 'control anotado';
   update config set valor='0' where clave='equipo_control'; assert equipo('t3', true)->'ir'->>'live' = 'Q', 'control no ocupa puesto';
-  update equipo_idas set abre = now(); perform equipo('t3', false, '{}', '[{"t":"resultado","live":"Q","gano":true,"moneda":"monedas","cantidad":70,"llamado":true}]');
+  update equipo_idas set abre = now() where true; perform equipo('t3', false, '{}', '[{"t":"resultado","live":"Q","gano":true,"moneda":"monedas","cantidad":70,"llamado":true}]');
   assert (select premios=1 and valor=70 and cuantas=2 and van=1 and lives=1 and bolsas=2 from equipo_idas where llamado), 'foto del momento';
   -- datos raros no rompen
   perform admin_equipo('t1', true);
