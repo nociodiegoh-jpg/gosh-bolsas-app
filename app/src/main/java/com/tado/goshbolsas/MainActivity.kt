@@ -23,6 +23,8 @@ class MainActivity : Activity() {
     private lateinit var btnAdmin: View
     private var copAntes = -1.0      // lo que mostraba el aro antes de repintarse
 
+    override fun attachBaseContext(b: android.content.Context) = super.attachBaseContext(Ui.ajustar(b))
+
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         if (!Cuenta.activa(this)) { startActivity(Intent(this, CuentaActivity::class.java)); finish(); return }

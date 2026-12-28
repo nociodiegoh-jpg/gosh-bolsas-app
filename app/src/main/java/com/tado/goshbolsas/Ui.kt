@@ -45,6 +45,14 @@ object Ui {
     /** Números al estilo colombiano: 12.345 · 0,26 */
     fun num(v: Double, dec: Int = 0) = DecimalFormat(if (dec > 0) "#,##0." + "#".repeat(dec) else "#,##0", co).format(v)
 
+    /** Con la letra del celular muy grande los números no cabrían en pantallas pequeñas: se respeta hasta 1,15. */
+    fun ajustar(b: Context): Context {
+        val k = b.resources.configuration
+        return if (k.fontScale <= 1.15f) b else b.createConfigurationContext(android.content.res.Configuration(k).apply { fontScale = 1.15f })
+    }
+    /** Pantalla angosta: lo que va en un renglón pasa a varios. */
+    fun angosta(c: Context) = c.resources.configuration.screenWidthDp < 350
+
     fun dp(c: Context, v: Int) = (v * c.resources.displayMetrics.density).toInt()
 
     // Letra Lexend (licencia libre OFL, en assets). Si algo falla se usa la del celular.
@@ -139,7 +147,7 @@ object Ui {
             // Un número largo se achica para que siempre se lea completo.
             if (android.os.Build.VERSION.SDK_INT >= 26) { layoutParams = LinearLayout.LayoutParams(-1, dp(c, 32)); setAutoSizeTextTypeUniformWithConfiguration(10, tam.toInt(), 1, android.util.TypedValue.COMPLEX_UNIT_SP); gravity = Gravity.CENTER_VERTICAL }
         })
-        addView(texto(c, detalle, 12f, SUAVE))
+        addView(texto(c, detalle, if (angosta(c)) 11f else 12f, SUAVE))
     }
 
     /** Renglón ancho: ícono y etiqueta a la izquierda, valor grande a la derecha. */
@@ -197,8 +205,8 @@ object Ui {
         setPadding(dp(c, 4), dp(c, 4), dp(c, 4), dp(c, 4))
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(c, 12) }
         nombres.forEachIndexed { i, n ->
-            addView(texto(c, n, 13f, if (i == elegido) TINTA else SUAVE, true).apply {
-                gravity = Gravity.CENTER; setPadding(0, dp(c, 11), 0, dp(c, 11)); isSelected = i == elegido
+            addView(texto(c, n, if (angosta(c)) 11.5f else 13f, if (i == elegido) TINTA else SUAVE, true).apply {
+                gravity = Gravity.CENTER; maxLines = 1; setPadding(0, dp(c, 11), 0, dp(c, 11)); isSelected = i == elegido
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 background = tocable(if (i == elegido) AMARILLO else 0, dp(c, 11).toFloat())
                 setOnClickListener { f(i) }

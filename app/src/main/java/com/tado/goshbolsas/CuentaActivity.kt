@@ -13,6 +13,8 @@ import android.widget.ScrollView
 
 /** Crear cuenta o entrar. Sin cuenta la app no trabaja. */
 class CuentaActivity : Activity() {
+    override fun attachBaseContext(b: android.content.Context) = super.attachBaseContext(Ui.ajustar(b))
+
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         window.statusBarColor = Ui.FONDO; window.navigationBarColor = Ui.FONDO

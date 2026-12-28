@@ -49,6 +49,8 @@ class AdminActivity : Activity() {
     override fun onResume() { super.onResume(); h.postDelayed(refresco, 30_000) }
     override fun onPause() { h.removeCallbacks(refresco); super.onPause() }
 
+    override fun attachBaseContext(b: android.content.Context) = super.attachBaseContext(Ui.ajustar(b))
+
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         window.statusBarColor = Ui.FONDO; window.navigationBarColor = Ui.TARJETA
@@ -93,7 +95,7 @@ class AdminActivity : Activity() {
                     if (sel) background = Ui.fondoRedondo(Ui.AMARILLO, Ui.dp(c, 15).toFloat())
                     addView(Ui.icono(c, t.icono, 21, if (sel) Ui.TINTA else Ui.SUAVE))
                 }, LinearLayout.LayoutParams(Ui.dp(c, 52), Ui.dp(c, 30)))
-                addView(Ui.texto(c, t.nombre, 11f, if (sel) Ui.TEXTO else Ui.SUAVE, sel).apply { gravity = Gravity.CENTER; maxLines = 1; setPadding(0, Ui.dp(c, 3), 0, 0) })
+                addView(Ui.texto(c, t.nombre, if (Ui.angosta(c)) 9.5f else 11f, if (sel) Ui.TEXTO else Ui.SUAVE, sel).apply { gravity = Gravity.CENTER; maxLines = 1; setPadding(0, Ui.dp(c, 3), 0, 0) })
                 setOnClickListener { abrir(t) }
             })
         }
@@ -233,8 +235,8 @@ class AdminActivity : Activity() {
         cel.addView(Celulares(c, estados.sorted().sortedBy { if (it in 0L..3L) 0 else if (it in 0L..60L) 1 else 2 }.map { colorEstado(it) }.toIntArray(), !quieto))
         val poco = estados.count { it in 4L..60L }; val off = cuentas.size - enLinea - poco
         cel.addView(LinearLayout(c).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, Ui.dp(c, 12), 0, 0)
-            fun clave(col: Int, s: String) { addView(Ui.punto(c, col)); addView(Ui.texto(c, s, 12f, Ui.SUAVE).apply { setPadding(0, 0, Ui.dp(c, 14), 0) }) }
+            orientation = if (Ui.angosta(c)) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL; setPadding(0, Ui.dp(c, 12), 0, 0)
+            fun clave(col: Int, s: String) = addView(LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL; addView(Ui.punto(c, col)); addView(Ui.texto(c, s, 12f, Ui.SUAVE).apply { setPadding(0, 0, Ui.dp(c, 14), 0) }) })
             clave(Ui.VERDE, "$enLinea ahora"); clave(Ui.AMARILLO, "$poco hace poco"); clave(colorEstado(-1), "$off apagados")
         })
         if (ritmoAhora > 0) cel.addView(Ui.renglon(c, Icono.RAYO, "Ahora mismo ganan, por hora", Ui.cop(ritmoAhora)))
@@ -696,8 +698,9 @@ class AdminActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(Ui.dp(c, 16), Ui.dp(c, 12)).apply { marginStart = Ui.dp(c, if (i == 0) 8 else 3) }
             })
             addView(Ui.texto(c, "Más", 11.5f, Ui.SUAVE).apply { setPadding(Ui.dp(c, 8), 0, Ui.dp(c, 18), 0) })
-            addView(Ui.conIcono(Ui.texto(c, "Hubo retiro", 11.5f, Ui.SUAVE), Icono.BILLETE, Ui.SUAVE, 14, 6))
+            if (!Ui.angosta(c)) addView(Ui.conIcono(Ui.texto(c, "Hubo retiro", 11.5f, Ui.SUAVE), Icono.BILLETE, Ui.SUAVE, 14, 6))
         })
+        if (Ui.angosta(c)) t.addView(Ui.conIcono(Ui.texto(c, "Hubo retiro", 11.5f, Ui.SUAVE), Icono.BILLETE, Ui.SUAVE, 14, 6).apply { setPadding(0, Ui.dp(c, 6), 0, 0) })
         lista.addView(t)
 
         // Detalle del día elegido
