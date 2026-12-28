@@ -61,11 +61,17 @@ object Updater {
                     ultimoEstado = "Tienes la última versión"
                 } else if (pendiente(app) && sp(app).getLong("upd_code", 0) == code) {
                     ok = true; ultimoEstado = "Versión $name lista para instalar"
+                } else if (sp(app).getLong("upd_mala", 0) == code && System.currentTimeMillis() - sp(app).getLong("upd_mala_ts", 0) in 0..3_600_000) {
+                    ultimoEstado = "La versión $name no se pudo instalar; se vuelve a descargar en un rato"
                 } else {
                     ultimoEstado = "Descargando versión $name…"
-                    val tmp = File(apk(app).parentFile, "descarga.tmp")
+                    val tmp = File(apk(app).parentFile, "descarga.apk")
                     get(BASE + "GoshBolsas.apk").inputStream.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
                     if (tmp.length() < 100_000) throw RuntimeException("APK incompleto")
+                    // Android tiene que poder leerlo y ser de verdad esta app en la versión anunciada (o más nueva).
+                    val pi = app.packageManager.getPackageArchiveInfo(tmp.path, 0)
+                    val v = if (pi == null) -1L else if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
+                    if (pi?.packageName != app.packageName || v < code) { tmp.delete(); throw RuntimeException("APK dañado o de otra versión") }
                     tmp.renameTo(apk(app))
                     sp(app).edit().putLong("upd_code", code).putString("upd_name", name).apply()
                     ok = true; ultimoEstado = "Versión $name lista para instalar"
@@ -75,6 +81,12 @@ object Updater {
             } finally { trabajando = false }
             try { listo(ok) } catch (_: Throwable) {}
         }.start()
+    }
+
+    /** Android rechazó el archivo: se borra y se descarga de nuevo dentro de una hora (antes se reintentaba el mismo para siempre). */
+    fun descartar(c: Context) {
+        sp(c).edit().putLong("upd_mala", sp(c).getLong("upd_code", 0)).putLong("upd_mala_ts", System.currentTimeMillis()).remove("upd_code").apply()
+        apk(c).delete()
     }
 
     fun puedeInstalar(c: Context) = Build.VERSION.SDK_INT < 26 || c.packageManager.canRequestPackageInstalls()

@@ -125,6 +125,7 @@ class BolsaService : AccessibilityService() {
     private var updAvisado = 0L
     private val updRunnable = object : Runnable {
         override fun run() {
+            try { Trm.actualizar(this@BolsaService) } catch (_: Throwable) {}
             try { Updater.revisar(this@BolsaService) { listo -> if (listo) h.post { intentarInstalar() } } } catch (_: Throwable) {}
             h.postDelayed(this, 10 * 60_000L)
         }
@@ -206,7 +207,10 @@ class BolsaService : AccessibilityService() {
         tv.setOnTouchListener { _, ev ->
             try {
             // Toque hecho por el propio bot (no por una persona): no apagar ni mover el botón.
-            if (ev.action == MotionEvent.ACTION_DOWN) { delBot = SystemClock.uptimeMillis() < botTocaHasta; downAt = SystemClock.uptimeMillis() }
+            if (ev.action == MotionEvent.ACTION_DOWN) { downAt = SystemClock.uptimeMillis()
+                // Es del bot solo si cae donde el bot acaba de tocar; si no, es una persona y la ráfaga le cede el paso.
+                delBot = downAt < botTocaHasta && botZona.contains(ev.rawX, ev.rawY)
+                if (!delBot) rafagaPausaHasta = downAt + 1000 }
             if (delBot) return@setOnTouchListener true
             when (ev.action) {
                 MotionEvent.ACTION_DOWN -> { dx = ev.rawX; dy = ev.rawY; sx = lp.x; sy = lp.y; moved = false }
@@ -221,7 +225,7 @@ class BolsaService : AccessibilityService() {
                     else {
                         Prefs.setAuto(this, !Prefs.auto(this)); paintOverlay()
                         log(if (Prefs.auto(this)) "Encendido desde el botón flotante" else "Apagado desde el botón flotante")
-                        if (Prefs.auto(this)) { reiniciar(); requestScan(50) } else intentarInstalar()
+                        if (Prefs.auto(this)) { reiniciar(); requestScan(50) } else { pararRafaga(); intentarInstalar() }
                         bateria.revisar()
                     }
                 }
@@ -238,13 +242,16 @@ class BolsaService : AccessibilityService() {
     // Ahora: mientras el bot toca, el botón ignora toques, y si el toque cae encima del botón, el botón
     // se vuelve "transparente" un momento para que el toque llegue a GOSH.
     @Volatile private var botTocaHasta = 0L
+    private val botZona = android.graphics.RectF()      // dónde está tocando el bot
     private var ovTransparenteHasta = 0L
     private fun protegerBoton(p: Path, ms: Long) {
         val ahora = SystemClock.uptimeMillis()
+        val b = android.graphics.RectF(); p.computeBounds(b, true)
+        val zona = android.graphics.RectF(b).apply { inset(-dp(24).toFloat(), -dp(24).toFloat()) }
+        if (ahora < botTocaHasta) botZona.union(zona) else botZona.set(zona)
         botTocaHasta = maxOf(botTocaHasta, ahora + ms + 400)
         val v = overlay ?: return
         val lp = v.layoutParams as? WindowManager.LayoutParams ?: return
-        val b = android.graphics.RectF(); p.computeBounds(b, true)
         val ov = android.graphics.RectF(lp.x.toFloat(), lp.y.toFloat(), (lp.x + v.width).toFloat(), (lp.y + v.height).toFloat())
         ov.inset(-dp(12).toFloat(), -dp(12).toFloat())
         val toca = android.graphics.RectF.intersects(ov, b) || ov.contains(b.left, b.top)
@@ -283,7 +290,7 @@ class BolsaService : AccessibilityService() {
                 when (pkg) {
                     GOSH -> showOverlay()
                     packageName, "com.android.systemui" -> {}
-                    else -> hideOverlay()
+                    else -> { hideOverlay(); pararRafaga() }     // otra app en pantalla: no seguir tocando
                 }
             }
             if ((pkg in instaladores || pkg.contains("packageinstaller")) && Updater.instalando()) { tocarInstalador(); return }
@@ -311,11 +318,11 @@ class BolsaService : AccessibilityService() {
     }
 
     private fun scan() {
-        if (!Prefs.auto(this)) return
+        if (!Prefs.auto(this)) { pararRafaga(); return }
         // Sin cuenta iniciada la app no trabaja (multicuentas).
         if (!Cuenta.activa(this)) { if (now0() - avisoSinCuenta > 600_000) { avisoSinCuenta = now0(); log("Sin cuenta: abre GOSH Bolsas y entra con tu usuario") }; return }
         val root = rootInActiveWindow ?: return
-        if (root.packageName?.toString() != GOSH) return
+        if (root.packageName?.toString() != GOSH) { pararRafaga(); return }
         val nodes = ArrayList<AccessibilityNodeInfo>(256)
         flatten(root, nodes)
         val now = SystemClock.uptimeMillis()
@@ -325,7 +332,9 @@ class BolsaService : AccessibilityService() {
         ultimoTick = now
 
         // ===== 1) Popup de la bolsa (GOSH es Flutter: el texto viene en desc) =====
-        val isPopup = all.contains("de la suerte") || all.contains("Lucky Drop")
+        // (Con la ráfaga en marcha basta el título: GOSH redibuja la ventana justo al llegar a 0 y no se puede parar ahí.)
+        val textos = nodes.map { txt(it) }
+        val isPopup = Deteccion.esBolsa(textos) || (rafaga && Deteccion.hayTitulo(textos))
         if (isPopup) lastPopupAt = System.currentTimeMillis()
         // Solo el popup de resultado de GOSH: "Depositado en tu saldo…" (ganada) o "…ha sido reclamado / Sé más rápido" (perdida).
         // Antes bastaba "Felicidades" u "Obtuviste" y un mensaje del chat con esas palabras dejaba al bot trabado
@@ -341,7 +350,7 @@ class BolsaService : AccessibilityService() {
         if (resultado) {
             if (visTxt != lastResult) {
                 lastResult = visTxt; resultadoAt = now
-                log("RESULTADO: ${visTxt.lines().filter { it.isNotBlank() }.take(6).joinToString(" | ")}")
+                log("RESULTADO: ${Deteccion.resumenResultado(visTxt)}")
                 if (perdio && now - ultimaPerdidaAt > 4000) {
                     ultimaPerdidaAt = now
                     Stats.perdida(this)
@@ -426,7 +435,7 @@ class BolsaService : AccessibilityService() {
         if (isPopup && nodes.any { n -> txt(n).lines().any { recogiendoRx.matches(it.trim()) } }) {
             pararRafaga(); ultimaBolsa = now; requestScan(100); return
         }
-        if (!isPopup) { ultSecs = null; ceroAt = 0L }
+        if (!isPopup) { ultSecs = null; ceroAt = 0L; popupRaroDesde = 0L }
         if (isPopup) {
             ultimaBolsa = now; aperturasSinPopup = 0; intentoDeslizarPara = ""
             // Varias bolsas en el mismo live salen una al lado de otra: la de la derecha queda casi fuera de la
@@ -441,6 +450,7 @@ class BolsaService : AccessibilityService() {
                 .minWithOrNull(compareBy<AccessibilityNodeInfo> { if (parseSecs(txt(it)) == null) 0 else 1 }
                     .thenBy { val r = Rect(); it.getBoundsInScreen(r); r.width() * r.height() })
             if (btn != null) {
+                popupRaroDesde = 0L
                 val secs = parseSecs(txt(btn))
                 val rb = Rect(); btn.getBoundsInScreen(rb); btnX = rb.exactCenterX(); btnY = rb.exactCenterY()
                 btnNodo = btn; vioBoton = true; resultadoContado = false
@@ -455,7 +465,7 @@ class BolsaService : AccessibilityService() {
                         log("AGENDA: '$lastLiveKey' abre en ${mmss(secs)}; busco otras bolsas y vuelvo a tiempo")
                         pararRafaga(); ultSecs = null; ceroAt = 0L
                         nodes.firstOrNull { txt(it) == "Cerrar" }?.let { tap(it) }
-                        h.postDelayed({ try { if (Prefs.auto(this)) performGlobalAction(GLOBAL_ACTION_BACK) } catch (_: Throwable) {} }, 350)
+                        h.postDelayed({ try { if (Prefs.auto(this) && rootInActiveWindow?.packageName?.toString() == GOSH) performGlobalAction(GLOBAL_ACTION_BACK) } catch (_: Throwable) {} }, 350)
                         volviALista(); lastSwipe = now
                         requestScan(900); return
                     }
@@ -483,12 +493,18 @@ class BolsaService : AccessibilityService() {
                     else -> requestScan(if (secs <= 8) 100 else if (secs <= 15) 300 else 1000)
                 }
             } else {
-                if (all != lastResult) { lastResult = all; log("POPUP desconocido: ${all.replace("\n", " | ").take(300)}") }
-                // Sin conteo ni botón conocido: tocar el botón grande de la bolsa de todas formas.
-                val otro = nodes.filter { n -> val t = txt(n); n.className?.endsWith("Button") == true &&
-                        !t.startsWith("Cerrar") && !t.startsWith("Responder") && !t.startsWith("Seguir") && parseSecs(t) == null }
-                    .maxByOrNull { val r = Rect(); it.getBoundsInScreen(r); r.width() * r.height() }
-                if (otro != null && now - lastClick > 120) { lastClick = now; tocoCapturar = true; tap(otro) }
+                // Bolsa abierta sin un botón conocido (casi siempre es que GOSH aún la está dibujando). Antes se tocaba
+                // el botón más grande de la pantalla a ciegas. Ahora se espera y, si sigue igual 4 s, se cierra con la X.
+                // Al registro van solo los textos de los botones, nunca lo que dice el chat.
+                if (popupRaroDesde == 0L) popupRaroDesde = now
+                else if (now - popupRaroDesde > 4000) {
+                    popupRaroDesde = 0L; pararRafaga()
+                    val botones = nodes.filter { it.className?.endsWith("Button") == true }.map { txt(it).take(20) }.filter { it.isNotEmpty() }.take(6)
+                    log("POPUP desconocido, lo cierro. Botones: ${botones.joinToString(" | ")}")
+                    nodes.firstOrNull { txt(it) == "Cerrar" }?.let { tap(it) }
+                    doneLive = lastLiveKey.ifEmpty { entrandoA }; doneAt = now
+                    requestScan(500); return
+                }
                 requestScan(80)
             }
             return
@@ -559,8 +575,8 @@ class BolsaService : AccessibilityService() {
         if (Prefs.saltar(this) && now - desde > espera && now - lastSwipe > 1500) {
             lastSwipe = now
             if (ultimaBolsa == 0L && entroConEtiqueta) {
-                // Para revisar a distancia: qué había arriba a la izquierda cuando no encontramos el ícono.
-                val arriba = nodes.filter { val r = Rect(); it.getBoundsInScreen(r); r.top < screen.height() * 0.4 && r.left < screen.width() * 0.4 && txt(it).isNotEmpty() }
+                // Para revisar a distancia: qué había arriba a la izquierda cuando no encontramos el ícono (sin lo ancho: chat y regalos).
+                val arriba = nodes.filter { val r = Rect(); it.getBoundsInScreen(r); r.top < screen.height() * 0.4 && r.left < screen.width() * 0.4 && r.width() < screen.width() * 0.5 && txt(it).isNotEmpty() }
                     .take(12).joinToString(" | ") { val r = Rect(); it.getBoundsInScreen(r); "${txt(it).replace("\n", "/").take(25)}${if (it.isClickable) "*" else ""}@${r.left},${r.top},${r.width()}" }
                 log("SIN ICONO en '$live': $arriba")
             }
@@ -622,10 +638,14 @@ class BolsaService : AccessibilityService() {
     private var ceroAt = 0L
     private var rafaga = false
     private var rafagaHasta = 0L
+    private var rafagaPausaHasta = 0L
+    private var popupRaroDesde = 0L
     private val rafagaRunnable = object : Runnable {
         override fun run() {
             if (!rafaga) return
+            if (!Prefs.auto(this@BolsaService)) { pararRafaga(); return }     // se apagó: ni un toque más
             val now = SystemClock.uptimeMillis()
+            if (now < rafagaPausaHasta) { h.postDelayed(this, 35); return }   // una persona está tocando el botón ON/OFF
             if (now > rafagaHasta || btnX <= 0f) { pararRafaga(); return }
             try { gesture(Path().apply { moveTo(btnX, btnY) }, 1) } catch (_: Throwable) {}
             // Además, cada 3 toques, el clic directo de accesibilidad sobre el botón (llega sin pasar por la pantalla).

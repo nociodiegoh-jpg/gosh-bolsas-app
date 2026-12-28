@@ -8,11 +8,12 @@ import java.util.Locale
 /** Lleva la cuenta de monedas y BC capturados, y del tiempo que la app estuvo trabajando. */
 object Stats {
     private const val NAME = "gosh_stats"
-    // Valores que dio TADO: 7.000 monedas = 2.000 COP. Los BC se convierten a monedas en GOSH
-    // con la tarifa que muestra "Convertir a monedas" (1 BC ≈ 305,43 monedas el 19-dic-2026).
+    // Valores que dio TADO: 7.000 monedas = 2.000 COP y 1 BC = 0,0311 dólares (a pesos con la TRM del día).
     const val COP_POR_MONEDA = 2000.0 / 7000.0
-    const val MONEDAS_POR_BC = 305.43492682
-    const val COP_POR_BC = MONEDAS_POR_BC * COP_POR_MONEDA
+    const val USD_POR_BC = 0.0311
+    val COP_POR_BC get() = USD_POR_BC * Trm.pesos
+    /** Lo que queda después de lo que cobran al retirar (TADO: 10 %). Solo lo usa el panel del administrador. */
+    const val NETO_RETIRO = 0.90
 
     private fun hoy() = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
     private fun sp(c: Context) = c.getSharedPreferences(NAME, 0)

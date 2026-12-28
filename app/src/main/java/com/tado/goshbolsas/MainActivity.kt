@@ -26,6 +26,7 @@ class MainActivity : Activity() {
         super.onCreate(b)
         if (!Cuenta.activa(this)) { startActivity(Intent(this, CuentaActivity::class.java)); finish(); return }
         window.statusBarColor = Ui.FONDO
+        Trm.actualizar(this)
         val c = this
         val l = Ui.pantalla(c)
 
@@ -174,7 +175,7 @@ class MainActivity : Activity() {
             estimado.addView(Ui.texto(c, "Si trabajara 24 h al día: ${Ui.cop(pr.copPorHora * 24)} al día · ${Ui.cop(pr.copPorHora * 24 * 30)} al mes", 13f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
             estimado.addView(Ui.texto(c, "Calculado con ${Ui.num(pr.horas, 1)} horas de trabajo en ${Ui.num(pr.dias, 1)} días. Mientras más trabaje, más exacto.", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 10), 0, 0) })
         } else estimado.addView(Ui.texto(c, "Déjala trabajar al menos 15 minutos y aquí te digo cuánto puedes ganar al día, la semana, el mes y el año.", 15f, Ui.SUAVE))
-        estimado.addView(Ui.texto(c, "💡 7.000 monedas = \$2.000 · 1 BC = ${Ui.num(Stats.MONEDAS_POR_BC, 2)} monedas", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
+        estimado.addView(Ui.texto(c, "💡 7.000 monedas = \$2.000 · 1 BC = ${Ui.cop(Stats.COP_POR_BC)} (dólar a ${Ui.cop(Trm.pesos)})", 12f, Ui.SUAVE).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
     }
 
     private fun revisarUpd(manual: Boolean) {
@@ -184,8 +185,9 @@ class MainActivity : Activity() {
             upd.text = "Tienes la versión ${versionName()}. ${Updater.ultimoEstado}"
             if (listo) {
                 if (!Updater.puedeInstalar(this)) {
-                    upd.append("\nDale permiso a GOSH Bolsas para instalar apps y vuelve aquí.")
-                    Updater.pedirPermiso(this)
+                    // Los Ajustes se abren solo si la persona toca el botón: antes se abrían cada vez que se entraba a la app.
+                    if (manual) { upd.append("\nDale permiso a GOSH Bolsas para instalar apps y vuelve aquí."); Updater.pedirPermiso(this) }
+                    else upd.append("\nFalta el permiso para instalarla: toca \"Buscar actualización\" y actívalo.")
                 } else if (manual || System.currentTimeMillis() - Updater.ultimoAviso > 10 * 60_000) {
                     if (!(Prefs.autoUpdate(this) && Updater.instalarSolo(this))) Updater.instalar(this)
                 }
