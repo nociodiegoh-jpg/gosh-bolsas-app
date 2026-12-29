@@ -29,7 +29,7 @@ create table if not exists public.equipo_idas (
   aviso smallint, van smallint, cuantas smallint, lives smallint, bolsas smallint, celulares smallint, nivel smallint, esperado int,
   premios smallint not null default 0, perdidas smallint not null default 0, valor numeric not null default 0
 );
--- 0.24: el equipo le dijo a este celular que dejara esta bolsa, porque chocaba con otra que tenía menos gente.
+-- 0.23: el equipo le dijo a este celular que dejara esta bolsa, porque chocaba con otra que tenía menos gente.
 alter table public.equipo_idas add column if not exists dejada boolean not null default false;
 create index if not exists equipo_idas_abre on public.equipo_idas (abre);
 create index if not exists equipo_idas_cuenta on public.equipo_idas (cuenta_id, abre);
@@ -127,7 +127,7 @@ end $$;
 --  p_libre    puede aceptar una llamada
 --  p_ocupado  segundos que faltan para las bolsas que ya tiene en su agenda
 --  p_hechos   [{t:'bolsa',live,tarjeta,en,hace,n} | {t:'vacio',live} | {t:'resultado',live,gano,moneda,cantidad,llamado}
---              | {t:'puede',soltar:true}  el celular entiende "soltar" (0.24 en adelante; a los demás no se les pide)]
+--              | {t:'puede',soltar:true}  el celular entiende "soltar" (0.23 en adelante; a los demás no se les pide)]
 create or replace function public.equipo(p_token text, p_libre boolean default false, p_ocupado int[] default '{}', p_hechos jsonb default '[]')
 returns jsonb language plpgsql security definer set search_path to 'public', 'extensions'
 as $$
