@@ -27,7 +27,7 @@ begin
   r := equipo('t2', true, '{}', '[{"t":"bolsa","live":"Dora In","tarjeta":"Dora","en":150,"hace":2}]'); assert r->>'ir' is null, 'propio';
   r := equipo('t3', true); assert r->'ir'->>'live' = 'Dora In' and (r->'ir'->>'en')::int between 145 and 148, 'llama '||r;
   r := equipo('t3', true); assert r->>'ir' is null, 'dos veces';
-  r := equipo('t4', true, '{160}'); assert r->>'ir' is null, 'choca con su agenda';
+  r := equipo('t4', true, '{150}'); assert r->>'ir' is null, 'choca con su agenda';
   r := equipo('t4', false); assert r->>'ir' is null, 'ocupado';
   -- nivel 2: hasta 4 llamados
   for i in 4..9 loop perform equipo('t'||i, true); end loop;
@@ -79,6 +79,27 @@ begin
   update config set valor='0' where clave='equipo_control'; assert equipo('t3', true)->'ir'->>'live' = 'Q', 'control no ocupa puesto';
   update equipo_idas set abre = now() where true; perform equipo('t3', false, '{}', '[{"t":"resultado","live":"Q","gano":true,"moneda":"monedas","cantidad":70,"llamado":true}]');
   assert (select premios=1 and valor=70 and cuantas=2 and van=1 and lives=1 and bolsas=2 from equipo_idas where llamado), 'foto del momento';
+  -- dos bolsas de lives distintos con pocos segundos entre una y otra: se reparten, y el que no entiende "soltar" sigue igual
+  perform admin_equipo('t1', true); delete from equipo_idas where true; delete from equipo_bolsas where true; delete from equipo_resultados where true;
+  for i in 1..8 loop perform equipo('t'||i, false, '{}', '[{"t":"bolsa","live":"Ya","en":80},{"t":"bolsa","live":"Casi","en":83}]'); end loop;
+  assert jsonb_array_length(equipo('t1')->'soltar') = 0 and not exists (select 1 from equipo_idas where dejada), 'version vieja';
+  a := 0; for i in 1..8 loop r := equipo('t'||i, false, '{80,83}', '[{"t":"puede","soltar":true}]'); a := a + jsonb_array_length(r->'soltar'); end loop;
+  assert a between 1 and 4 and (select count(*) from equipo_idas where dejada and live = 'ya') = a, 'choque '||a;
+  for i in 1..8 loop r := equipo('t'||i, true, '{}', '[{"t":"puede","soltar":true}]'); assert r->'ir'->>'live' is distinct from 'Ya', 'vuelve a llamar al que solto'; end loop;
+  assert (select count(*) from equipo_idas where dejada) <= 4, 'sigue soltando';
+  -- con 20 s entre las dos alcanza a ir a ambas casi siempre: no suelta
+  delete from equipo_idas where true; delete from equipo_bolsas where true;
+  for i in 1..8 loop perform equipo('t'||i, false, '{}', '[{"t":"bolsa","live":"Ya","en":70},{"t":"bolsa","live":"Luego","en":90}]'); end loop;
+  a := 0; for i in 1..8 loop a := a + jsonb_array_length(equipo('t'||i, false, '{}', '[{"t":"puede","soltar":true}]')->'soltar'); end loop; assert a = 0, 'suelta de mas '||a;
+  -- y al que ya tiene una bolsa se le llama a otra que abre 20 s después
+  delete from equipo_idas where true; delete from equipo_bolsas where true;
+  perform equipo('t1', false, '{}', '[{"t":"bolsa","live":"Una","en":100}]'); perform equipo('t2', false, '{}', '[{"t":"bolsa","live":"Dos","en":120}]');
+  assert equipo('t1', true, '{100}')->'ir'->>'live' = 'Dos', 'segunda bolsa';
+  -- una bolsa que casi nadie conoce llama aunque deje poco
+  delete from equipo_idas where true; delete from equipo_bolsas where true; insert into equipo_resultados(cuenta_id,live,gano,valor) select id,'rico',true,9000 from cuentas, generate_series(1,4);
+  insert into equipo_resultados(cuenta_id,live,gano,valor) select id,'pobre',true,1 from cuentas, generate_series(1,9);
+  perform equipo('t1', false, '{}', '[{"t":"bolsa","live":"Pobre","en":120}]'); assert equipo('t2', true)->'ir'->>'live' = 'Pobre', 'nadie sola';
+  assert equipo('t3', true)->>'ir' is null, 'pobre con gente';
   -- datos raros no rompen
   perform admin_equipo('t1', true);
   perform equipo('t2', true, null, '[{"t":"bolsa","live":"","en":5},{"t":"bolsa","live":"Z","en":"x"},{"t":"resultado","live":"Z","cantidad":"-1"},{}, 3]');

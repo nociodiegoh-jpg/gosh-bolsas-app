@@ -22,6 +22,7 @@ class Equipo(
     private val libre: () -> Boolean,
     private val ocupado: () -> List<Int>,
     private val alLlamar: (live: String, tarjeta: String, abre: Long) -> Unit,
+    private val alSoltar: (live: String, abre: Long) -> Unit,
     private val alApagar: () -> Unit
 ) {
     private class Hecho(val j: JSONObject, val at: Long)
@@ -47,7 +48,7 @@ class Equipo(
     private fun clave(s: String) = s.lowercase(Locale.ROOT).replace(Regex("\\s+"), "").take(80)
 
     private fun anotar(j: JSONObject) {
-        if (hechos.size >= 30) hechos.removeAt(0)
+        if (hechos.size >= 29) hechos.removeAt(0)
         hechos.add(Hecho(j, SystemClock.uptimeMillis()))
         h.removeCallbacks(turno); h.postDelayed(turno, 300)      // que los demás lo sepan ya
     }
@@ -97,6 +98,7 @@ class Equipo(
         hechos.removeAll { now - it.at > 60_000 }
         val lote = ArrayList(hechos)
         val arr = JSONArray()
+        arr.put(JSONObject().put("t", "puede").put("soltar", true))      // esta versión entiende "soltar"
         lote.forEach { arr.put(it.j.put("hace", ((now - it.at) / 1000).toInt())) }
         val cuerpo = JSONObject().put("p_token", Cuenta.token(c)).put("p_libre", activo && libre())
             .put("p_ocupado", JSONArray(if (activo) ocupado() else emptyList<Int>())).put("p_hechos", arr)
@@ -120,6 +122,8 @@ class Equipo(
         if (!on) return
         vacios.clear()
         r.optJSONArray("vacios")?.let { l -> for (i in 0 until l.length()) l.getJSONObject(i).let { vacios[it.getString("live")] = now + it.optInt("s") * 1000L } }
+        // Dos bolsas casi a la vez: el servidor reparte quién va a cada una y a este le toca la otra.
+        r.optJSONArray("soltar")?.let { l -> for (i in 0 until l.length()) l.getJSONObject(i).let { alSoltar(it.getString("live"), now + it.getInt("en") * 1000L) } }
         r.optJSONObject("ir")?.let { alLlamar(it.getString("live"), it.optString("tarjeta"), now + it.getInt("en") * 1000L) }
         if (hechos.isNotEmpty()) { h.removeCallbacks(turno); h.postDelayed(turno, 300) }
     }

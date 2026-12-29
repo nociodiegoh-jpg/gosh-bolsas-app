@@ -539,9 +539,12 @@ class BolsaService : AccessibilityService() {
                     // Contador largo: mejor ir a buscar otras bolsas y volver a tiempo (ver "agenda").
                     if (debeSalirAEsperar(now, secs)) {
                         val abre = if (menorCero > now + 5_000 && menorCero < ceroAt) menorCero else ceroAt
-                        agenda[lastLiveKey] = abre
-                        if (entrandoA.isNotEmpty()) aliasTarjeta[lastLiveKey] = entrandoA
-                        log("AGENDA: '$lastLiveKey' abre en ${mmss(((abre - now) / 1000).toInt())}; busco otras bolsas y vuelvo a tiempo")
+                        if (equipo.activo && soltada(lastLiveKey, now)) log("EQUIPO: salgo de '$lastLiveKey', voy a la otra bolsa")
+                        else {
+                            agenda[lastLiveKey] = abre
+                            if (entrandoA.isNotEmpty()) aliasTarjeta[lastLiveKey] = entrandoA
+                            log("AGENDA: '$lastLiveKey' abre en ${mmss(((abre - now) / 1000).toInt())}; busco otras bolsas y vuelvo a tiempo")
+                        }
                         pararRafaga(); ultSecs = null; ceroAt = 0L; menorCero = 0L; saliendoHasta = now + 1200; tocadaAt = 0L
                         nodes.firstOrNull { txt(it) == "Cerrar" }?.let { tap(it) }
                         h.postDelayed({ try { if (Prefs.auto(this) && rootInActiveWindow?.packageName?.toString() == GOSH) performGlobalAction(GLOBAL_ACTION_BACK) } catch (_: Throwable) {} }, 350)
@@ -740,14 +743,30 @@ class BolsaService : AccessibilityService() {
         libre = { System.currentTimeMillis() - lastPopupAt > 5_000 },
         ocupado = { val now = SystemClock.uptimeMillis(); (agenda.values + ceroAt).filter { it > now }.map { ((it - now) / 1000).toInt() } },
         alLlamar = { live, tarjeta, abre ->
-            if (agenda.keys.none { mismoLive(it, live) }) {
+            if (agenda.keys.none { mismoLive(it, live) } && !soltada(live, SystemClock.uptimeMillis())) {
                 llamadas.values.removeAll { SystemClock.uptimeMillis() - it > 60_000 }
                 agenda[live] = abre; llamadas[live] = abre
                 if (tarjeta.isNotEmpty()) aliasTarjeta[live] = tarjeta
                 log("EQUIPO: me llaman a '$live' (abre en ${mmss(((abre - SystemClock.uptimeMillis()) / 1000).toInt())})")
             }
         },
-        alApagar = { llamadas.keys.forEach { agenda.remove(it); aliasTarjeta.remove(it) }; llamadas.clear() }) }
+        alSoltar = { live, abre ->
+            // Solo si de verdad tiene la otra anotada: dejar una bolsa para quedarse sin ninguna no sirve.
+            val hayOtra = agenda.any { !mismoLive(it.key, live) && it.value > abre - 5_000 && it.value < abre + 40_000 }
+            val enEse = lastLiveKey.isNotEmpty() && mismoLive(lastLiveKey, live) && Math.abs(ceroAt - abre) < 15_000   // ya está frente a ella
+            val k = agenda.entries.firstOrNull { mismoLive(it.key, live) && Math.abs(it.value - abre) < 15_000 }?.key ?: if (enEse) lastLiveKey else null
+            if (hayOtra && k != null) {
+                agenda.remove(k); llamadas.remove(k); soltadas[normal(k)] = abre; aliasTarjeta[k]?.let { soltadas[normal(it)] = abre }
+                log("EQUIPO: dejo '$k' (abre en ${mmss(((abre - SystemClock.uptimeMillis()) / 1000).toInt())}): van otros y yo voy a la siguiente")
+            }
+        },
+        alApagar = { llamadas.keys.forEach { agenda.remove(it); aliasTarjeta.remove(it) }; llamadas.clear(); soltadas.clear() }) }
+    private val soltadas = HashMap<String, Long>()         // lives que el equipo pidió dejar -> hora en que abre esa bolsa
+    private fun soltada(nombre: String, now: Long): Boolean {
+        if (soltadas.isEmpty()) return false
+        soltadas.values.removeAll { now > it + 3_000 }
+        return soltadas.containsKey(normal(nombre))
+    }
     /** ¿La bolsa que se acaba de abrir es la de una llamada? */
     private fun fueLlamado(): Boolean {
         val now = SystemClock.uptimeMillis()
@@ -759,8 +778,12 @@ class BolsaService : AccessibilityService() {
     private fun debeSalirAEsperar(now: Long, secs: Int): Boolean {
         if (!Prefs.agenda(this) || !Prefs.saltar(this) || lastLiveKey.isEmpty()) return false
         val z = now + secs * 1000L
+        if (equipo.activo && secs > 15 && soltada(lastLiveKey, now)) return true      // el equipo la dejó para otros
         val otra = agenda.filterKeys { it != lastLiveKey }.values.minOrNull()
         if (otra != null && otra < z - 30_000) return true                // otra abre bastante antes: ir por esa
+        // En equipo: si la otra abre aunque sea 10 s antes y hay tiempo de llegar, se va por esa y se vuelve a esta.
+        // Antes se quedaba esperando aquí y perdía la otra (visto: 76 s en un live, dos bolsas perdidas).
+        if (equipo.activo && otra != null && otra < z - 10_000 && otra > now + 20_000) return true
         return secs * 1000L > LARGO_MS && (otra == null || otra - now > LARGO_MS)
     }
 
@@ -855,7 +878,7 @@ class BolsaService : AccessibilityService() {
 
     /** Deja todo listo para empezar de cero (al encender desde el botón flotante). */
     private fun reiniciar() {
-        accion = Accion.NADA; claveAntes = ""; pasosSubiendo = 0; finIntentos = 0; agenda.clear(); aliasTarjeta.clear(); llamadas.clear()
+        accion = Accion.NADA; claveAntes = ""; pasosSubiendo = 0; finIntentos = 0; agenda.clear(); aliasTarjeta.clear(); llamadas.clear(); soltadas.clear(); mapa.olvidarTodo()
         capturarDesde = 0L; tocadaAt = 0L; menorCero = 0L; saliendoHasta = 0L; lastResult = ""; lastLiveKey = ""; intentosEntrar.clear(); deslizadas = 0; ultimoTick = 0L; vistosDesdeRecarga.clear(); vacios.clear(); pantallaConocida()
     }
 
@@ -880,6 +903,7 @@ class BolsaService : AccessibilityService() {
     private var tocoCapturar = false
     private var aperturasSinPopup = 0
     private val visitados = HashMap<String, Long>()
+    private val mapa = MapaLista()                         // por dónde va cada live en la lista (solo se usa en equipo)
 
     private data class Tarjeta(val r: Rect, val nombre: String, val etiqueta: Boolean, val vTop: Int, val vBot: Int)
 
@@ -902,6 +926,8 @@ class BolsaService : AccessibilityService() {
                 premios.any { p -> r.contains(p.centerX(), p.centerY()) && p.centerY() in vTop..vBot }, vTop, vBot)
         }
         val cargando = nodes.any { txt(it).startsWith("Cargando") }
+
+        if (equipo.activo) mapa.ver(cards.map { it.nombre to it.r.top })
 
         // Esperar a que termine la acción anterior antes de decidir otra; pero si mientras la lista se mueve
         // ya se ve una bolsa, se entra de una vez (no se espera a que pare).
@@ -926,7 +952,7 @@ class BolsaService : AccessibilityService() {
     }
 
     private fun libre(nombre: String, now: Long) =
-        (visitados[nombre]?.let { now - it > 60000 } ?: true) && agenda.keys.none { mismoLive(it, nombre) } && !equipo.saltar(nombre)
+        (visitados[nombre]?.let { now - it > 60000 } ?: true) && agenda.keys.none { mismoLive(it, nombre) } && !equipo.saltar(nombre) && !soltada(nombre, now)
 
     private fun decidirLista(cards: List<Tarjeta>, cargando: Boolean, screen: Rect, navTop: Int, lista: AccessibilityNodeInfo?) {
         val now = SystemClock.uptimeMillis()
@@ -974,17 +1000,28 @@ class BolsaService : AccessibilityService() {
                 }
             }
         }
+        // En equipo: si ya se sabe por dónde va en la lista el live agendado, se busca hacia ese lado. Antes siempre bajaba hasta
+        // el final aunque estuviera más arriba (1 de cada 4 búsquedas tardaba más de 20 s).
+        var dirigido = false
+        if (equipo.activo && conAcciones && toca != null && cards.isNotEmpty()) {
+            val nombre = aliasTarjeta[toca] ?: toca
+            when (mapa.hacia(nombre, cards.minOf { it.vTop }, cards.maxOf { it.vBot })) {
+                true -> if (puedeBajar) { siguiente = Accion.BAJAR; dirigido = true } else mapa.olvidar(nombre)
+                false -> if (puedeSubir && pasosSubiendo < maxSubir()) { siguiente = Accion.SUBIR; dirigido = true } else mapa.olvidar(nombre)
+                null -> {}
+            }
+        }
         // Modo medio: solo los primeros 40 lives de arriba; si ya se vieron sin bolsa, subir y recargar.
         // Modo completo: sin límite, baja hasta que la lista no da más.
         val modo = Prefs.modo(this)
         if (modo != modoAntes) { if (modoAntes.isNotEmpty()) log("MODO: ahora $modo (lo cambió el administrador)"); modoAntes = modo }
         cards.forEach { vistosDesdeRecarga.add(it.nombre) }
-        if (siguiente == Accion.BAJAR && vistosDesdeRecarga.size >= maxLives()) {
+        if (siguiente == Accion.BAJAR && !dirigido && vistosDesdeRecarga.size >= maxLives()) {
             log("Revisados ${vistosDesdeRecarga.size} lives de arriba sin bolsa, subiendo a recargar")
             siguiente = Accion.SUBIR
         }
         if (siguiente != Accion.ESPERAR && siguiente != Accion.SUBIR) finIntentos = if (siguiente == Accion.BAJAR && conAcciones) 0 else finIntentos
-        if (siguiente == Accion.SUBIR && accion != Accion.SUBIR) { log("Final de la lista, subiendo para recargar"); finIntentos = 0 }
+        if (siguiente == Accion.SUBIR && accion != Accion.SUBIR && !dirigido) { log("Final de la lista, subiendo para recargar"); finIntentos = 0 }
         if (siguiente == Accion.RECARGAR) log("Arriba del todo, recargando lista")
         claveAntes = clave
         accion = siguiente; accionAt = now
@@ -999,7 +1036,7 @@ class BolsaService : AccessibilityService() {
                 if (!(conAcciones && lista!!.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)))
                     gesture(Path().apply { moveTo(cx, h * 0.25f); lineTo(cx, h * 0.9f) }, 110)
             }
-            Accion.RECARGAR -> { pasosSubiendo = 0; vistosDesdeRecarga.clear(); gesture(Path().apply { moveTo(cx, h * 0.22f); lineTo(cx, h * 0.8f) }, 500) }
+            Accion.RECARGAR -> { pasosSubiendo = 0; mapa.olvidarTodo(); vistosDesdeRecarga.clear(); gesture(Path().apply { moveTo(cx, h * 0.22f); lineTo(cx, h * 0.8f) }, 500) }
             else -> {}
         }
         requestScan(when (siguiente) { Accion.BAJAR -> 670L; Accion.SUBIR -> 370L; Accion.ESPERAR -> 1020L; else -> 2520L })
