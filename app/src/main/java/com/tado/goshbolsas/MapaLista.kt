@@ -8,6 +8,7 @@ package com.tado.goshbolsas
 class MapaLista {
     private val pos = HashMap<String, Int>()              // live -> altura en la lista completa
     private var corrido = 0                                // cuánto está deslizada la lista ahora
+    private var buscado = ""; private var sentido = false   // live que se está buscando y hacia dónde
 
     /** @param tarjetas (nombre, borde de arriba en la pantalla) de las que se ven */
     fun ver(tarjetas: List<Pair<String, Int>>) {
@@ -16,15 +17,18 @@ class MapaLista {
         if (saltos.isEmpty()) { pos.clear(); corrido = 0 }              // nada conocido a la vista: empezar de nuevo
         else corrido = saltos[saltos.size / 2]
         if (pos.size > 1000) pos.clear()
-        tarjetas.forEach { (n, top) -> pos[n] = corrido + top }
+        tarjetas.forEach { (n, top) -> pos[n] = corrido + top; if (n == buscado) buscado = "" }
     }
 
-    /** true = está más abajo, false = más arriba, null = no se sabe. Si debería verse y no se ve, se olvida. */
+    /** true = está más abajo, false = más arriba, null = no se sabe. Si debería verse y no se ve, o ya se pasó de largo, se olvida. */
     fun hacia(nombre: String, arriba: Int, abajo: Int): Boolean? {
-        val y = (buscar(nombre)?.let { pos[it] } ?: return null) - corrido
-        if (y >= abajo - 50) return true
-        if (y < arriba) return false
-        olvidar(nombre); return null
+        val k = buscar(nombre) ?: return null
+        val y = pos.getValue(k) - corrido
+        val abajoDeLaVista = y >= abajo - 50
+        if ((abajoDeLaVista || y < arriba) && !(k == buscado && sentido != abajoDeLaVista)) {
+            buscado = k; sentido = abajoDeLaVista; return abajoDeLaVista
+        }
+        buscado = ""; pos.remove(k); return null
     }
 
     fun olvidar(nombre: String) { buscar(nombre)?.let { pos.remove(it) } }
