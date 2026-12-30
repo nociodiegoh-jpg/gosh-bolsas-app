@@ -13,16 +13,18 @@ import java.util.Locale
  * propio Android el que borra cachés (archivos temporales). Nunca toca los datos ni la sesión de ninguna app.
  * No pide permisos y no abre Ajustes ni saca a GOSH de la pantalla. Puede borrar también la caché de otras apps.
  *  - Cada 30 min mira el espacio y cada 6 h lo anota en el registro, para saber qué celular se está llenando.
+ *  - Si queda poco (menos de 10 GB), avisa en voz alta con [avisar]; nunca borra datos.
  *  - Si queda menos del 20 % libre y hay caché que borrar, la pide; máximo una vez cada 6 h.
  */
-class Espacio(private val c: Context, private val log: (String) -> Unit) {
+class Espacio(private val c: Context, private val avisar: (Long, Long) -> Unit = { _, _ -> }, private val log: (String) -> Unit) {
     private val SEIS_HORAS = 6 * 3_600_000L
     private val MB = 1_048_576L
     private var anotadoAt = 0L
     private var limpiadoAt = 0L
     @Volatile private var trabajando = false
 
-    /** Lo que Android está dispuesto a borrar en cachés. Android guarda una reserva, así que puede haber algo más. */
+    /** borrable = solo la caché que pasa de la reserva de Android, no toda la que hay. La reserva va del 2 % del celular
+     *  (casi lleno) al 10 % (con 20 % libre o más): en uno de 107 GB, hasta 10,7 GB de caché pueden salir como 0. */
     private class Medida(val total: Long, val libre: Long, val borrable: Long, val pedible: Long)
 
     private fun medir(): Medida {
@@ -46,8 +48,8 @@ class Espacio(private val c: Context, private val log: (String) -> Unit) {
                 val poco = m.libre < m.total / 5
                 if (anotadoAt == 0L || ahora - anotadoAt > SEIS_HORAS) {
                     anotadoAt = ahora
-                    log("ESPACIO: libres ${gb(m.libre)} de ${gb(m.total)} GB; caché que Android puede borrar ${gb(m.borrable)} GB; GOSH Bolsas ocupa ${propio() / MB} MB")
-                    if (poco && m.borrable < 300 * MB) log("ESPACIO: queda poco y casi nada es caché; hay que mirar los datos de GOSH u otras apps")
+                    log("ESPACIO: libres ${gb(m.libre)} de ${gb(m.total)} GB; caché por encima de la reserva de Android ${gb(m.borrable)} GB; GOSH Bolsas ocupa ${propio() / MB} MB")
+                    if (poco && m.borrable < 300 * MB) log("ESPACIO: queda poco y Android no presta más caché; puede haber varios GB en su reserva. Mirar GOSH en Ajustes")
                 }
                 if (poco && momentoLibre && m.borrable >= 300 * MB && (limpiadoAt == 0L || ahora - limpiadoAt > SEIS_HORAS) && Build.VERSION.SDK_INT >= 26) {
                     limpiadoAt = ahora
@@ -55,6 +57,7 @@ class Espacio(private val c: Context, private val log: (String) -> Unit) {
                     val d = c.filesDir.usableSpace
                     log("ESPACIO: le pedí a Android borrar caché; libres antes ${gb(m.libre)} GB, ahora ${gb(d)} GB")
                 }
+                avisar(c.filesDir.usableSpace, m.total)
             } catch (t: Throwable) { log("ESPACIO: no se pudo revisar ($t)") } finally { trabajando = false }
         }.start()
     }
@@ -63,8 +66,7 @@ class Espacio(private val c: Context, private val log: (String) -> Unit) {
     private fun limpiarPropios() {
         try {
             Updater.borrarInstalado(c)
-            listOf("capturas.zip", "diagnostico.txt").map { File(File(c.filesDir, "dumps"), it) }
-                .filter { it.exists() && System.currentTimeMillis() - it.lastModified() > 86_400_000L }.forEach { it.delete() }
+            Diagnostico.limpiar(c)
         } catch (_: Throwable) {}
     }
 

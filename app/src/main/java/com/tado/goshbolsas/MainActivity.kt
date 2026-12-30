@@ -10,7 +10,6 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
-import androidx.core.content.FileProvider
 import java.io.File
 
 class MainActivity : Activity() {
@@ -58,10 +57,14 @@ class MainActivity : Activity() {
         aj.addView(swAuto)
         aj.addView(sw("Buscar bolsas en la lista EN VIVO", Prefs.saltar(c)) { Prefs.setSaltar(c, it) })
         aj.addView(sw("Mientras un contador es largo, buscar otras bolsas y volver a tiempo", Prefs.agenda(c)) { Prefs.setAgenda(c, it) })
-        aj.addView(sw("Alarma \"¡Cárgame!\" con menos de 15 % de batería", Prefs.alarmaBateria(c)) { Prefs.setAlarmaBateria(c, it) })
+        aj.addView(sw("Avisos de batería: \"¡Cárgame!\" con menos de 15 % y \"¡Desconéctame!\" al llegar a 95 %", Prefs.alarmaBateria(c)) { Prefs.setAlarmaBateria(c, it) })
+        aj.addView(sw("Aviso de voz cuando GOSH esté por llenar el almacenamiento", Prefs.alarmaEspacio(c)) { Prefs.setAlarmaEspacio(c, it) })
         aj.addView(sw("Actualizarse sola (sin preguntar)", Prefs.autoUpdate(c)) { Prefs.setAutoUpdate(c, it) })
-        aj.addView(sw("Modo diagnóstico (solo si te lo piden)", Prefs.diag(c)) { Prefs.setDiag(c, it) })
-        aj.addView(sw("Capturas de pantalla para diagnóstico (cada 5 min, máx. 250)", Prefs.capturas(c)) { Prefs.setCapturas(c, it) })
+        lateinit var swDiag: Switch; lateinit var swCap: Switch
+        swDiag = sw("Modo diagnóstico (solo si te lo piden)", Prefs.diag(c)) { Prefs.setDiag(c, it); if (!it) alApagar(Diagnostico.Tipo.PANTALLAS, swDiag) }
+        aj.addView(swDiag)
+        swCap = sw("Capturas de pantalla para diagnóstico (cada 5 min, máx. 250)", Prefs.capturas(c)) { Prefs.setCapturas(c, it); if (!it) alApagar(Diagnostico.Tipo.CAPTURAS, swCap) }
+        aj.addView(swCap)
         aj.addView(Ui.boton(c, Icono.BATERIA, "Quitar ahorro de batería") {
             try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName"))) }
             catch (_: Throwable) { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
@@ -122,6 +125,7 @@ class MainActivity : Activity() {
         swAuto.isChecked = Prefs.auto(this)
         pintar()
         revisarUpd(false)
+        Thread { try { Diagnostico.limpiar(this) } catch (_: Throwable) {} }.start()
     }
 
     private fun versionName() = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Throwable) { "?" }
@@ -226,7 +230,7 @@ class MainActivity : Activity() {
     /** Junta las capturas de diagnóstico en un .zip y abre "Compartir". */
     private fun compartirCapturas() {
         val c = this
-        val fotos = File(filesDir, "capturas").listFiles()?.filter { it.name.startsWith("cap_") }?.sortedBy { it.name } ?: emptyList()
+        val fotos = Diagnostico.archivos(c, Diagnostico.Tipo.CAPTURAS)
         if (fotos.isEmpty()) {
             Toast.makeText(c, if (Prefs.capturas(c)) "Aún no hay capturas: se toma una cada 5 min con GOSH abierto" else "Primero activa \"Capturas de pantalla para diagnóstico\"", Toast.LENGTH_LONG).show()
             return
@@ -234,32 +238,37 @@ class MainActivity : Activity() {
         Toast.makeText(c, "Preparando ${fotos.size} capturas…", Toast.LENGTH_SHORT).show()
         Thread {
             try {
-                val dir = File(filesDir, "dumps").apply { mkdirs() }
-                val zip = File(dir, "capturas.zip")
+                val zip = Diagnostico.copia(c, Diagnostico.Tipo.CAPTURAS, ".zip")
                 java.util.zip.ZipOutputStream(zip.outputStream().buffered()).use { z ->
                     File(filesDir, "registro.txt").takeIf { it.exists() }?.let { z.putNextEntry(java.util.zip.ZipEntry("registro.txt")); it.inputStream().use { i -> i.copyTo(z) }; z.closeEntry() }
-                    for (f in fotos) { z.putNextEntry(java.util.zip.ZipEntry(f.name)); f.inputStream().use { it.copyTo(z) }; z.closeEntry() }
+                    for (f in fotos) { if (!f.exists()) continue; z.putNextEntry(java.util.zip.ZipEntry(f.name)); f.inputStream().use { it.copyTo(z) }; z.closeEntry() }
                 }
-                val uri = FileProvider.getUriForFile(c, "com.tado.goshbolsas.files", zip)
-                runOnUiThread {
-                    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                        type = "application/zip"; putExtra(Intent.EXTRA_STREAM, uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }, "Enviar capturas"))
-                }
+                val abrir = Diagnostico.compartir(c, Diagnostico.Tipo.CAPTURAS, zip, "application/zip", "Enviar capturas", fotos.last().name)
+                runOnUiThread { try { startActivity(abrir) } catch (_: Throwable) {} }
             } catch (t: Throwable) { runOnUiThread { Toast.makeText(c, "No se pudo: ${t.message}", Toast.LENGTH_LONG).show() } }
         }.start()
     }
 
     private fun share() {
-        val dir = File(filesDir, "dumps").apply { mkdirs() }
-        val out = File(dir, "diagnostico.txt")
+        val t = Diagnostico.Tipo.PANTALLAS; val pantallas = Diagnostico.archivos(this, t)
+        val out = Diagnostico.copia(this, t, ".txt")
         val sb = StringBuilder()
         File(filesDir, "registro.txt").takeIf { it.exists() }?.let { sb.append("### REGISTRO\n").append(it.readText()).append('\n') }
-        dir.listFiles()?.filter { it.name.startsWith("pantalla_") }?.sortedBy { it.name }?.forEach { sb.append(it.readText()).append('\n') }
+        pantallas.forEach { try { sb.append(it.readText()).append('\n') } catch (_: java.io.IOException) {} }
         out.writeText(sb.toString())
-        val uri = FileProvider.getUriForFile(this, "com.tado.goshbolsas.files", out)
-        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"; putExtra(Intent.EXTRA_STREAM, uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }, "Enviar diagnóstico"))
+        startActivity(Diagnostico.compartir(this, t, out, "text/plain", "Enviar diagnóstico", pantallas.lastOrNull()?.name))
+    }
+
+    /** Al apagar el diagnóstico o las capturas se borra lo guardado. Si hay algo sin enviar, primero pregunta. */
+    private fun alApagar(t: Diagnostico.Tipo, s: Switch) {
+        val n = Diagnostico.sinEnviar(this, t).size
+        if (n == 0) { Diagnostico.borrar(this, t); return }
+        val que = if (t == Diagnostico.Tipo.CAPTURAS) "capturas" else "pantallas de diagnóstico"
+        android.app.AlertDialog.Builder(this).setCancelable(false)
+            .setTitle("Hay $n $que sin enviar").setMessage("Al apagar esta función se borran del celular para no ocupar espacio.")
+            .setPositiveButton("Enviar antes") { _, _ -> if (t == Diagnostico.Tipo.CAPTURAS) compartirCapturas() else share() }
+            .setNegativeButton("Borrar") { _, _ -> Diagnostico.borrar(this, t); Toast.makeText(this, "Listo, borradas", Toast.LENGTH_SHORT).show() }
+            .setNeutralButton("Dejar prendida") { _, _ -> s.isChecked = true }
+            .show()
     }
 }

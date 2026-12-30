@@ -26,6 +26,43 @@ object Deteccion {
         return null
     }
 
+    /** Aviso de carga completa: una sola vez por carga. Devuelve (hay que avisar ahora, ya avisado).
+     *  Se rearma al desconectarlo y bajar de 93 %, para que un cable flojo no lo repita. */
+    fun avisoLleno(nivel: Int, conectado: Boolean, yaAvisado: Boolean): Pair<Boolean, Boolean> = when {
+        !conectado -> false to (yaAvisado && nivel >= 93)
+        nivel >= 95 && !yaAvisado -> true to true
+        else -> false to yaAvisado
+    }
+
+    /** Qué tan lleno está el celular: 0 bien, 1 queda como un día (menos de 10 GB), 2 urgente (menos de 4), 3 casi nada (menos de 1,5).
+     *  Los celulares que trabajan pierden de 4 a 10 GB por día. En los de poca memoria los límites bajan en proporción. */
+    fun gradoEspacio(libre: Long, total: Long): Int {
+        val gb = 1_073_741_824.0; val l = libre / gb; val t = total / gb
+        return when {
+            total <= 0 || libre < 0 -> 0
+            l < minOf(1.5, t * 0.03) -> 3
+            l < minOf(4.0, t * 0.08) -> 2
+            l < minOf(10.0, t * 0.20) -> 1
+            else -> 0
+        }
+    }
+
+    /** ¿Toca decirlo ahora? Al empeorar, de una vez; si sigue igual, cada 12 h, 3 h o 1 h. El primero, que no es urgente, no habla de noche. */
+    fun tocaAvisoEspacio(grado: Int, gradoAntes: Int, horasDesde: Double, horaDelDia: Int): Boolean = when {
+        grado == 0 -> false
+        grado == 1 && horaDelDia !in 7..21 -> false
+        grado > gradoAntes || horasDesde < 0 -> true
+        else -> horasDesde >= when (grado) { 1 -> 12.0; 2 -> 3.0; else -> 1.0 }
+    }
+
+    /** Altura del botón naranja cuando GOSH entrega la tarjeta entera como un solo botón (pasa en los lives que ya se siguen).
+     *  La tarjeta es la imagen casi cuadrada que va adentro; el botón queda siempre en la misma proporción.
+     *  @param imagenes (centro vertical, ancho, alto) de las imágenes de la tarjeta */
+    fun alturaBoton(centroY: Float, ancho: Int, imagenes: List<Triple<Float, Int, Int>>): Float {
+        val t = imagenes.filter { it.second > ancho * 0.8 && it.third > it.second * 1.05 && it.third < it.second * 1.25 }.minByOrNull { it.second }
+        return if (t != null) t.first + t.third * 0.327f else centroY + ancho * 0.398f
+    }
+
     /** Del resultado solo se anota lo que escribe GOSH (premio o aviso), nunca nombres ni mensajes del chat. */
     fun resumenResultado(texto: String): String {
         val r = texto.lines().map { it.trim() }.dropWhile { !it.startsWith("Obtuviste") && !it.startsWith("¡Buena suerte") }
