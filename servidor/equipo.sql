@@ -31,6 +31,8 @@ create table if not exists public.equipo_idas (
 );
 -- 0.23: el equipo le dijo a este celular que dejara esta bolsa, porque chocaba con otra que tenía menos gente.
 alter table public.equipo_idas add column if not exists dejada boolean not null default false;
+-- 0.23: el celular avisó que no pudo entrar a ese live. Se anota también como dejada, para que vaya otro en su lugar.
+alter table public.equipo_idas add column if not exists fallo boolean not null default false;
 create index if not exists equipo_idas_abre on public.equipo_idas (abre);
 create index if not exists equipo_idas_cuenta on public.equipo_idas (cuenta_id, abre);
 -- Última vez que habló cada celular: para saber cuántos hay trabajando en este momento.
@@ -68,7 +70,7 @@ create or replace function public._live(p text) returns text language sql immuta
 as $$ select left(lower(regexp_replace(coalesce(p, ''), '\s+', '', 'g')), 80) $$;
 
 -- Monedas que gana un celular por minuto en los últimos 20 minutos: es lo que cuesta mandarlo a otro lado.
--- Se exige el 60 % de eso, porque se llama a los que están libres (probado con los registros reales: exigir más dejaba plata).
+-- Para llamar se exige el 30 % de eso, porque se llama a los que están libres (probado con los registros reales: exigir más dejaba plata).
 -- Con muchas bolsas sube (solo se llama a lo que de verdad vale la pena); con pocas baja (se llama a casi todo).
 create or replace function public._equipo_costo() returns numeric language sql stable security definer set search_path to 'public'
 as $$ select coalesce((select sum(valor) from public.equipo_resultados where ts > now() - interval '20 minutes')
@@ -126,14 +128,14 @@ end $$;
 -- Lo llama cada celular. Manda lo que acaba de ver y recibe a dónde ir. Con el sistema apagado no guarda nada.
 --  p_libre    puede aceptar una llamada
 --  p_ocupado  segundos que faltan para las bolsas que ya tiene en su agenda
---  p_hechos   [{t:'bolsa',live,tarjeta,en,hace,n} | {t:'vacio',live} | {t:'resultado',live,gano,moneda,cantidad,llamado}
+--  p_hechos   [{t:'bolsa',live,tarjeta,en,hace,n} | {t:'vacio',live} | {t:'nopude',live} | {t:'resultado',live,gano,moneda,cantidad,llamado}
 --              | {t:'puede',soltar:true}  el celular entiende "soltar" (0.23 en adelante; a los demás no se les pide)]
 create or replace function public.equipo(p_token text, p_libre boolean default false, p_ocupado int[] default '{}', p_hechos jsonb default '[]')
 returns jsonb language plpgsql security definer set search_path to 'public', 'extensions'
 as $$
 declare c public.cuentas; e jsonb; k text; v_abre timestamptz; niv int; tope int; global numeric; costo numeric; b record; v_ir jsonb;
   v_cant numeric; v_n int; v_id bigint; v_control boolean; m_cel int; m_liv int; m_bol int;
-  a record; v_soltar jsonb := '[]';
+  a record; v_soltar jsonb := '[]'; v_ciegos text[]; v_prueba timestamptz; v_fallas int; v_puede numeric := 1;
 begin
   c := public._cuenta_por_token(p_token);
   if c.id is null then raise exception 'Sesión inválida'; end if;
@@ -167,6 +169,9 @@ begin
             values (c.id, k, v_abre, false, extract(epoch from v_abre - now()), v_n, m_liv, m_bol, m_cel);
         end if;
         delete from public.equipo_vacios where live = k;
+      elsif e->>'t' = 'nopude' then
+        update public.equipo_idas set dejada = true, fallo = true where cuenta_id = c.id and live = k and premios + perdidas = 0
+          and abre between now() - interval '15 seconds' and now() + interval '70 seconds';
       elsif e->>'t' = 'vacio' then
         insert into public.equipo_vacios (cuenta_id, live) values (c.id, k);
       elsif e->>'t' = 'resultado' then
@@ -201,11 +206,17 @@ begin
       cross join lateral (select z.live, z.abre from public.equipo_idas z where z.cuenta_id = c.id and z.live <> x.live and not z.control and not z.dejada
         and z.abre >= x.abre and z.abre < x.abre + interval '25 seconds' and z.id <> x.id order by z.abre limit 1) y
       where x.cuenta_id = c.id and not x.control and not x.dejada
-        and x.abre between now() + interval '42 seconds' and now() + interval '100 seconds' order by x.abre limit 1
+        and x.abre between now() + interval '42 seconds' and now() + interval '110 seconds' order by x.abre limit 1
     loop
-      declare v1 numeric := public._equipo_van(a.live, a.abre, c.id); v2 numeric := public._equipo_van(a.live2, a.abre2, c.id); begin
-        if (v2 < 2 and v1 >= 3) or public._equipo_media(a.live2, global) * power(0.92, v2) * (0.93 - public._equipo_llega(a.hueco))
-            > public._equipo_media(a.live, global) * power(0.92, v1) * 0.8 then
+      declare v1 numeric := public._equipo_van(a.live, a.abre, c.id); v2 numeric := public._equipo_van(a.live2, a.abre2, c.id);
+        -- Los que van directo a la segunda, sin pasar antes por otra. Cuando no hay ninguno suelen fallarla todos a la vez,
+        -- así que con menos de 15 s entre las dos se aparta uno para ella (uno que quede libre de verdad).
+        fijos int := (select count(*) from public.equipo_idas l where l.live = a.live2 and l.abre between a.abre2 - interval '15 seconds' and a.abre2 + interval '15 seconds'
+          and not l.control and not l.dejada and l.cuenta_id <> c.id and not exists (select 1 from public.equipo_idas y where y.cuenta_id = l.cuenta_id and y.live <> l.live
+            and not y.control and not y.dejada and y.abre >= l.abre - interval '25 seconds' and y.abre < l.abre)); begin
+        if (v2 < 2 and v1 >= 3) or (fijos < 1 and v1 >= 3 and a.hueco < 15 and not exists (select 1 from public.equipo_idas y where y.cuenta_id = c.id and y.id <> a.id
+              and y.live <> a.live2 and not y.control and not y.dejada and y.abre >= a.abre2 - interval '25 seconds' and y.abre < a.abre2)) or public._equipo_media(a.live2, global) * power(0.96, v2) * (0.93 - public._equipo_llega(a.hueco))
+            > public._equipo_media(a.live, global) * power(0.96, v1) * 0.8 then
           update public.equipo_idas set dejada = true where id = a.id;
           v_soltar := v_soltar || jsonb_build_object('live', coalesce((select q.nombre from public.equipo_bolsas q where q.live = a.live order by q.id desc limit 1), a.live),
             'en', floor(extract(epoch from a.abre - now()))::int);
@@ -216,12 +227,26 @@ begin
 
   if p_libre and tope > 0 then
     costo := public._equipo_costo();
+    -- Lives que este celular no ve en su lista: lo llamaron 2 veces o más, no llegó, y nunca entró por su cuenta ni sacó resultado.
+    -- Medido el 29 y 30 de diciembre: en esos llega 1 de cada 10. Se le manda a otra bolsa; se levanta apenas entre una vez.
+    select coalesce(array_agg(x.live), '{}') into v_ciegos from (
+      select i.live from public.equipo_idas i where i.cuenta_id = c.id and not i.control and (not i.dejada or i.fallo) and i.abre between now() - interval '3 days' and now() + interval '5 minutes'
+      group by i.live having bool_and(i.llamado and i.premios + i.perdidas = 0)
+        and count(*) filter (where i.abre between now() - interval '12 hours' and now() - interval '30 seconds') >= 2) x;
+    -- ¿Este celular está atascado (no le abre ningún live)? Llamadas seguidas sin llegar desde la última vez que se supo que entró a uno.
+    -- Con 5 o más llega 1 de cada 10: se le prueba con una llamada cada 5 minutos, para que no ocupe el puesto de otro.
+    select max(greatest(case when not i.llamado then i.ts end, case when i.premios + i.perdidas > 0 then least(i.abre, now()) end)) into v_prueba
+      from public.equipo_idas i where i.cuenta_id = c.id and not i.control and i.abre > now() - interval '3 hours';
+    select count(*) into v_fallas from public.equipo_idas i where i.cuenta_id = c.id and (i.llamado and not i.dejada or i.fallo) and i.premios + i.perdidas = 0
+      and i.abre > greatest(v_prueba, now() - interval '3 hours') and i.abre < now() - interval '30 seconds';
+    v_puede := case when v_fallas >= 5 then (case when exists (select 1 from public.equipo_idas i where i.cuenta_id = c.id and i.llamado
+        and i.abre > now() - interval '10 minutes' and i.ts > now() - interval '5 minutes') then 0 else 0.3 end) when v_fallas >= 3 then 0.45 else 1 end;
     -- Va al live donde un celular MÁS deja lo máximo en este momento:
-    --   lo que suele dejar ese live  x  cuántas bolsas hay para recoger en esa ida  x  0,92 por cada celular que ya va
+    --   lo que suele dejar ese live  x  cuántas bolsas hay para recoger en esa ida  x  0,96 por cada celular que ya va (medido: cada uno más le baja 3,5 %)
     --   x  qué tan probable es que alcance a llegar sin perder las que ya tiene cerca.
     -- Antes, con otra bolsa a menos de 50 s no se le llamaba. Desde 8 s de diferencia muchas veces alcanza a las dos.
     -- Con menos de 8 s solo se le llama si a esa bolsa no va casi nadie.
-    select q.live, q.nombre, q.tarjeta, q.abre, q.cuantas, l.van, m.media * z.peso * power(0.92, l.van) * p.llega esperado into b
+    select q.live, q.nombre, q.tarjeta, q.abre, q.cuantas, l.van, m.media * z.peso * power(0.96, l.van) * p.llega esperado into b
     from public.equipo_bolsas q
     cross join lateral (select public._equipo_media(q.live, global) media) m
     -- juntas: las que abren en el minuto siguiente. Las que muestra el ícono sin hora conocida valen la mitad.
@@ -236,13 +261,13 @@ begin
         union all select now() + make_interval(secs => u) from unnest(coalesce(p_ocupado, '{}')) u where abs(extract(epoch from q.abre - now()) - u) < 35) o) o
     cross join lateral (select least(coalesce(extract(epoch from o.antes), 99), coalesce(extract(epoch from o.despues), 99)) cerca) k2
     cross join lateral (select case when k2.cerca < 8 then case when l.van < 2 then 0.35 else 0 end
-      else (public._equipo_llega(extract(epoch from o.antes)) - (0.93 - public._equipo_llega(extract(epoch from o.despues)))) / 0.93 end llega) p
+      else (public._equipo_llega(extract(epoch from o.antes)) - (0.93 - public._equipo_llega(extract(epoch from o.despues)))) / 0.93 end * v_puede llega) p
     where q.abre between now() + interval '32 seconds' and now() + interval '5 minutes'
-      and l.llamados < tope * z.peso and p.llega > 0.2
-      and (m.media * z.peso * power(0.92, l.van) * p.llega > costo * 0.6 or l.van < 2)      -- que ninguna bolsa conocida se quede sola
+      and l.llamados < tope * z.peso and p.llega > 0.2 * v_puede and v_puede > 0 and q.live <> all (v_ciegos)
+      and (m.media * z.peso * power(0.96, l.van) * p.llega > costo * 0.3 or l.van < 2)      -- que ninguna bolsa conocida se quede sola
       and not exists (select 1 from public.equipo_idas y where y.cuenta_id = c.id and y.live = q.live
         and y.abre between q.abre - interval '15 seconds' and q.abre + interval '15 seconds')
-    order by (l.van < 2) desc, m.media * z.peso * power(0.92, l.van) * p.llega desc, q.abre limit 1;
+    order by (l.van < 2) desc, m.media * z.peso * power(0.96, l.van) * p.llega desc, q.abre limit 1;
     if found then
       -- Para comparar más adelante: con equipo_control = 0.1, 1 de cada 10 no se llama a propósito. Arranca en 0 (se llama siempre).
       v_control := random() < coalesce((select valor::numeric from public.config where clave = 'equipo_control'), 0);

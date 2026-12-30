@@ -100,6 +100,23 @@ begin
   insert into equipo_resultados(cuenta_id,live,gano,valor) select id,'pobre',true,1 from cuentas, generate_series(1,9);
   perform equipo('t1', false, '{}', '[{"t":"bolsa","live":"Pobre","en":120}]'); assert equipo('t2', true)->'ir'->>'live' = 'Pobre', 'nadie sola';
   assert equipo('t3', true)->>'ir' is null, 'pobre con gente';
+  -- un live que este celular nunca ve: tras 2 llamadas fallidas no se le insiste, y sí se llama a otro
+  delete from equipo_idas where true; delete from equipo_bolsas where true; delete from equipo_resultados where true;
+  insert into equipo_idas(cuenta_id,live,abre,ts,llamado) select id,'nove',now()-g*interval '10 minutes',now()-g*interval '10 minutes',true from cuentas, generate_series(1,2) g where usuario='c2';
+  perform equipo('t1', false, '{}', '[{"t":"bolsa","live":"No Ve","en":120}]');
+  assert equipo('t2', true)->>'ir' is null, 'insiste en un live que no ve'; assert equipo('t3', true)->'ir'->>'live' = 'No Ve', 'llama a otro';
+  insert into equipo_idas(cuenta_id,live,abre,llamado) select id,'nove',now()-interval '40 minutes',false from cuentas where usuario='c2';
+  assert equipo('t2', true)->'ir'->>'live' = 'No Ve', 'ya lo vio: se le llama';
+  -- atascado: 5 llamadas seguidas sin llegar a ningún live; se prueba solo de vez en cuando, y se levanta al entrar a uno
+  delete from equipo_idas where true; delete from equipo_bolsas where true;
+  insert into equipo_idas(cuenta_id,live,abre,ts,llamado) select id,'l'||g,now()-g*interval '2 minutes',now()-g*interval '2 minutes'-interval '100 seconds',true from cuentas, generate_series(1,5) g where usuario='c2';
+  perform equipo('t1', false, '{}', '[{"t":"bolsa","live":"Nueva","en":120}]');
+  assert equipo('t2', true)->>'ir' is null, 'llama a un atascado'; assert equipo('t3', true)->>'ir' is not null, 'los demas siguen';
+  perform equipo('t2', false, '{}', '[{"t":"bolsa","live":"Otra","en":290}]'); assert equipo('t2', true, '{290}')->'ir'->>'live' = 'Nueva', 'se levanta';
+  -- no pudo entrar: deja el puesto y no se le vuelve a mandar a esa bolsa
+  update equipo_idas set abre = now() + interval '30 seconds' where live='nueva' and cuenta_id=(select id from cuentas where usuario='c2');
+  perform equipo('t2', false, '{}', '[{"t":"nopude","live":"Nueva"}]');
+  assert (select dejada and fallo from equipo_idas where live='nueva' and cuenta_id=(select id from cuentas where usuario='c2')), 'nopude';
   -- datos raros no rompen
   perform admin_equipo('t1', true);
   perform equipo('t2', true, null, '[{"t":"bolsa","live":"","en":5},{"t":"bolsa","live":"Z","en":"x"},{"t":"resultado","live":"Z","cantidad":"-1"},{}, 3]');

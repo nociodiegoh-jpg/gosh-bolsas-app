@@ -613,11 +613,12 @@ class BolsaService : AccessibilityService() {
         if (live != lastLiveKey) {
             lastLiveKey = live; liveSince = now; ultimaBolsa = 0L
             sinCapturaSeguidos = 0; tocoCapturar = false; aperturasSinPopup = 0
+            noEntra.clear(); toquesFallidos = 0
             accion = Accion.NADA                     // entramos bien: la lista empieza de cero al volver
         }
         // Este live está agendado para más tarde (contador largo): no esperar aquí, seguir buscando.
         val ag = agenda.entries.firstOrNull { mismoLive(it.key, live) || it.key == live }?.value
-        if (ag != null && ag - now > VOLVER_MS && Prefs.saltar(this)) {
+        if (ag != null && ag - now > volverMs() && Prefs.saltar(this)) {
             if (now - lastSwipe > 1500) {
                 lastSwipe = now
                 performGlobalAction(GLOBAL_ACTION_BACK); volviALista()
@@ -726,12 +727,16 @@ class BolsaService : AccessibilityService() {
     private val LARGO_MS = 75_000L                         // contadores de más de esto: salir a buscar otras
     private val VOLVER_MS = 40_000L                        // volver cuando falten estos segundos
     private var avisoBuscando = 0L
+    /** En equipo se empieza a buscar 10 s antes: hay otros celulares descubriendo bolsas y 1 de cada 10 búsquedas no alcanzaba en 40 s. */
+    private fun volverMs() = if (equipo.activo) 50_000L else VOLVER_MS
 
     /** Live agendado al que ya toca volver (el que abre primero), o null. Borra los que ya se pasaron. */
     private fun agendaDebida(now: Long): String? {
-        val vencidos = agenda.filter { now - it.value > 5_000 }.keys
+        // En equipo, si no hay otra bolsa esperando, se sigue hasta 15 s después de abrir: muchas veces todavía queda una parte.
+        val gracia = if (equipo.activo && agenda.none { it.value > now - 5_000 && it.value - now <= volverMs() }) 15_000 else 5_000
+        val vencidos = agenda.filter { now - it.value > gracia }.keys
         vencidos.forEach { agenda.remove(it); aliasTarjeta.remove(it); log("AGENDA: no alcancé a volver a '$it'") }
-        return agenda.filter { it.value - now <= VOLVER_MS }.minByOrNull { it.value }?.key
+        return agenda.filter { it.value - now <= volverMs() }.minByOrNull { it.value }?.key
     }
 
     // ---------- Celulares en equipo ----------
@@ -879,7 +884,7 @@ class BolsaService : AccessibilityService() {
 
     /** Deja todo listo para empezar de cero (al encender desde el botón flotante). */
     private fun reiniciar() {
-        accion = Accion.NADA; claveAntes = ""; pasosSubiendo = 0; finIntentos = 0; agenda.clear(); aliasTarjeta.clear(); llamadas.clear(); soltadas.clear(); mapa.olvidarTodo()
+        accion = Accion.NADA; claveAntes = ""; pasosSubiendo = 0; finIntentos = 0; agenda.clear(); aliasTarjeta.clear(); llamadas.clear(); soltadas.clear(); mapa.olvidarTodo(); noEntra.clear(); toquesFallidos = 0
         capturarDesde = 0L; tocadaAt = 0L; menorCero = 0L; saliendoHasta = 0L; lastResult = ""; lastLiveKey = ""; intentosEntrar.clear(); deslizadas = 0; ultimoTick = 0L; vistosDesdeRecarga.clear(); vacios.clear(); pantallaConocida()
     }
 
@@ -906,7 +911,7 @@ class BolsaService : AccessibilityService() {
     private val visitados = HashMap<String, Long>()
     private val mapa = MapaLista()                         // por dónde va cada live en la lista (solo se usa en equipo)
 
-    private data class Tarjeta(val r: Rect, val nombre: String, val etiqueta: Boolean, val vTop: Int, val vBot: Int)
+    private data class Tarjeta(val r: Rect, val nombre: String, val etiqueta: Boolean, val vTop: Int, val vBot: Int, val nodo: AccessibilityNodeInfo)
 
     private fun scanList(nodes: List<AccessibilityNodeInfo>, screen: Rect, now: Long) {
         if (visitados.size > 200) visitados.entries.removeAll { now - it.value > 120000 }
@@ -924,7 +929,7 @@ class BolsaService : AccessibilityService() {
             val vTop = maxOf(r.top, listaTop); val vBot = minOf(r.bottom, navTop)
             if (vBot - vTop < 50 || r.width() < 100) return@mapNotNull null
             Tarjeta(r, txt(n).lines().last().trim(),
-                premios.any { p -> r.contains(p.centerX(), p.centerY()) && p.centerY() in vTop..vBot }, vTop, vBot)
+                premios.any { p -> r.contains(p.centerX(), p.centerY()) && p.centerY() in vTop..vBot }, vTop, vBot, n)
         }
         val cargando = nodes.any { txt(it).startsWith("Cargando") }
 
@@ -945,11 +950,37 @@ class BolsaService : AccessibilityService() {
             intentosEntrar[entrandoA] = n
             if (n >= 2) { visitados[entrandoA] = now; intentosEntrar.remove(entrandoA); log("No pude entrar a '$entrandoA', lo salto") }
             accion = Accion.NADA
+            if (equipo.activo && noEntro(nodes, now)) { requestScan(1500); return }
         }
 
         // La búsqueda por color (captura de pantalla) se quitó: en el diagnóstico entró 67 veces por color
         // y solo 1 tenía bolsa (~8 min perdidos por sesión). La etiqueta "Recompensas" es la que funciona.
         decidirLista(cards, cargando, screen, navTop, lista)
+    }
+
+    // Hubo celulares hasta una hora tocando lives sin que ninguno abriera (29 y 30 de diciembre), y nadie se enteraba.
+    private val noEntra = HashSet<String>(); private var toquesFallidos = 0; private var avisoNoEntra = 0L
+    /** Un toque a un live no abrió. Devuelve true si se tocó la pestaña y hay que esperar. */
+    private fun noEntro(nodes: List<AccessibilityNodeInfo>, now: Long): Boolean {
+        toquesFallidos++; noEntra.add(entrandoA)
+        // Una bolsa agendada: tras 4 toques seguidos (10 s) se deja, para que vaya otro. Antes insistía 40 s y perdía también la siguiente.
+        val toca = agendaDebida(now)
+        if (toquesFallidos >= 4 && toca != null && mismoLive(toca, entrandoA)) {
+            agenda.remove(toca); llamadas.remove(toca); aliasTarjeta.remove(toca); visitados[entrandoA] = now
+            equipo.noPude(toca)
+            log("EQUIPO: no puedo entrar a '$toca', que vaya otro")
+            if (noEntra.size < 2) toquesFallidos = 0
+        }
+        if (toquesFallidos >= 6 && noEntra.size >= 2 && now - avisoNoEntra > 120_000) {
+            avisoNoEntra = now
+            // Solo textos de botones que no son lives, para saber qué hay en pantalla.
+            val botones = nodes.filter { it.className?.endsWith("Button") == true && !esTarjeta(it) }.map { txt(it).lines().first().take(20) }.filter { it.isNotEmpty() }.take(6)
+            log("ATASCADO: toqué ${noEntra.size} lives y ninguno abre. Vuelvo a la pestaña EN VIVO. Botones: ${botones.joinToString(" | ")}")
+            pasosSubiendo = 0; mapa.olvidarTodo(); vistosDesdeRecarga.clear()
+            nodes.firstOrNull { txt(it).startsWith("EN VIVO") && txt(it).contains("Pestaña") }?.let { tap(it) }
+            return true
+        }
+        return false
     }
 
     private fun libre(nombre: String, now: Long) =
@@ -965,7 +996,9 @@ class BolsaService : AccessibilityService() {
         if (objetivo != null) {
             // Toque real en la tarjeta (las de GOSH no siempre aceptan el clic de accesibilidad).
             val y = (objetivo.vTop + objetivo.vBot) / 2f          // en la parte de la tarjeta que se ve
-            gesture(Path().apply { moveTo(objetivo.r.exactCenterX(), y) }, 50)
+            // Si el toque anterior no abrió, se prueba con el clic directo en la tarjeta (alternando), y no otra vez lo mismo.
+            if (!(equipo.activo && toquesFallidos % 2 == 1 && objetivo.nodo.performAction(AccessibilityNodeInfo.ACTION_CLICK)))
+                gesture(Path().apply { moveTo(objetivo.r.exactCenterX(), y) }, 50)
             accion = Accion.ENTRAR; accionAt = now; entrandoA = objetivo.nombre; entroConEtiqueta = objetivo.etiqueta
             pasosSubiendo = 0
             log(if (toca != null) "AGENDA: vuelvo a '${objetivo.nombre}' (abre en ${mmss(((agenda[toca] ?: now) - now).coerceAtLeast(0).toInt() / 1000)})"

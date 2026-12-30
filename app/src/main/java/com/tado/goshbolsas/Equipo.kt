@@ -72,6 +72,9 @@ class Equipo(
         anotar(JSONObject().put("t", "vacio").put("live", live))
     }
 
+    /** Le tocaba ir y no pudo entrar al live: que el equipo mande a otro en su lugar. */
+    fun noPude(live: String) { if (activo && live.isNotEmpty()) anotar(JSONObject().put("t", "nopude").put("live", live)) }
+
     fun resultado(live: String, gano: Boolean, moneda: String?, cantidad: Double?, llamado: Boolean) {
         if (!activo || live.isEmpty()) return
         miVacio.remove(clave(live)); vacios.remove(clave(live))
