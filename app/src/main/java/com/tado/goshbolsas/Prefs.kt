@@ -15,6 +15,11 @@ object Prefs {
     fun setAvisoLleno(c: Context, v: Boolean) { c.getSharedPreferences(NAME, 0).edit().putBoolean("aviso_lleno", v).apply() }
     fun alarmaBateria(c: Context) = c.getSharedPreferences(NAME, 0).getBoolean("alarma_bateria", true)
     fun setAlarmaBateria(c: Context, v: Boolean) = c.getSharedPreferences(NAME, 0).edit().putBoolean("alarma_bateria", v).apply()
+    // Aviso de voz cuando GOSH está por llenar el celular. Se guarda cuándo y con qué gravedad se avisó, para no repetirlo al reiniciar.
+    fun alarmaEspacio(c: Context) = c.getSharedPreferences(NAME, 0).getBoolean("alarma_espacio", true)
+    fun setAlarmaEspacio(c: Context, v: Boolean) = c.getSharedPreferences(NAME, 0).edit().putBoolean("alarma_espacio", v).apply()
+    fun espacioAvisado(c: Context) = c.getSharedPreferences(NAME, 0).let { it.getInt("espacio_grado", 0) to it.getLong("espacio_at", 0L) }
+    fun setEspacioAvisado(c: Context, grado: Int, at: Long) = c.getSharedPreferences(NAME, 0).edit().putInt("espacio_grado", grado).putLong("espacio_at", at).apply()
     // Salir a buscar otras bolsas mientras un contador largo corre, y volver a tiempo.
     fun agenda(c: Context) = c.getSharedPreferences(NAME, 0).getBoolean("agenda", true)
     fun setAgenda(c: Context, v: Boolean) = c.getSharedPreferences(NAME, 0).edit().putBoolean("agenda", v).apply()

@@ -13,9 +13,10 @@ import java.util.Locale
  * propio Android el que borra cachés (archivos temporales). Nunca toca los datos ni la sesión de ninguna app.
  * No pide permisos y no abre Ajustes ni saca a GOSH de la pantalla. Puede borrar también la caché de otras apps.
  *  - Cada 30 min mira el espacio y cada 6 h lo anota en el registro, para saber qué celular se está llenando.
+ *  - Si queda poco (menos de 10 GB), avisa en voz alta con [avisar]; nunca borra datos.
  *  - Si queda menos del 20 % libre y hay caché que borrar, la pide; máximo una vez cada 6 h.
  */
-class Espacio(private val c: Context, private val log: (String) -> Unit) {
+class Espacio(private val c: Context, private val avisar: (Long, Long) -> Unit = { _, _ -> }, private val log: (String) -> Unit) {
     private val SEIS_HORAS = 6 * 3_600_000L
     private val MB = 1_048_576L
     private var anotadoAt = 0L
@@ -56,6 +57,7 @@ class Espacio(private val c: Context, private val log: (String) -> Unit) {
                     val d = c.filesDir.usableSpace
                     log("ESPACIO: le pedí a Android borrar caché; libres antes ${gb(m.libre)} GB, ahora ${gb(d)} GB")
                 }
+                avisar(c.filesDir.usableSpace, m.total)
             } catch (t: Throwable) { log("ESPACIO: no se pudo revisar ($t)") } finally { trabajando = false }
         }.start()
     }
@@ -64,8 +66,7 @@ class Espacio(private val c: Context, private val log: (String) -> Unit) {
     private fun limpiarPropios() {
         try {
             Updater.borrarInstalado(c)
-            listOf("capturas.zip", "diagnostico.txt").map { File(File(c.filesDir, "dumps"), it) }
-                .filter { it.exists() && System.currentTimeMillis() - it.lastModified() > 86_400_000L }.forEach { it.delete() }
+            Diagnostico.limpiar(c)
         } catch (_: Throwable) {}
     }
 

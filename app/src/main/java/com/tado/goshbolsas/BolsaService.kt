@@ -100,6 +100,7 @@ class BolsaService : AccessibilityService() {
     private val capturaRunnable = object : Runnable {
         override fun run() {
             try { tomarCapturaDiag() } catch (_: Throwable) {}
+            try { io.execute { try { Diagnostico.limpiar(this@BolsaService).let { if (it > 0) log("DIAGNÓSTICO: borré $it archivos ya enviados o de una función apagada") } } catch (_: Throwable) {} } } catch (_: Throwable) {}
             h.postDelayed(this, 5 * 60_000L)
         }
     }
@@ -111,7 +112,7 @@ class BolsaService : AccessibilityService() {
                 try {
                     val hb = res.hardwareBuffer
                     val bmp = try { Bitmap.wrapHardwareBuffer(hb, res.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false) } finally { hb.close() }
-                    if (bmp != null) {
+                    if (bmp != null && Prefs.capturas(this@BolsaService)) {      // la pudo apagar mientras se tomaba
                         val chica = Bitmap.createScaledBitmap(bmp, bmp.width / 2, bmp.height / 2, true)
                         val dir = File(filesDir, "capturas").apply { mkdirs() }
                         val nombre = "cap_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".jpg"
@@ -128,7 +129,7 @@ class BolsaService : AccessibilityService() {
 
     // ---------- Almacenamiento ----------
     // Cada 30 min. No se limpia con una bolsa abierta, ni si alguna abre en menos de 25 s; entonces se intenta al minuto.
-    private val espacio by lazy { Espacio(this) { log(it) } }
+    private val espacio by lazy { Espacio(this, { libre, total -> h.post { try { bateria.revisarEspacio(libre, total) } catch (_: Throwable) {} } }) { log(it) } }
     private val espacioRunnable = object : Runnable {
         override fun run() {
             val now = SystemClock.uptimeMillis()
@@ -1113,9 +1114,10 @@ class BolsaService : AccessibilityService() {
         val texto = "=== ${stamp()} paquete=$pkg ===\n$body"
         try { io.execute {
             try {
+                if (!Prefs.diag(this)) return@execute
                 val dir = File(filesDir, "dumps").apply { mkdirs() }
                 File(dir, "pantalla_${System.currentTimeMillis()}.txt").writeText(texto)
-                dir.listFiles()?.sortedBy { it.name }?.dropLast(120)?.forEach { it.delete() }
+                dir.listFiles()?.filter { it.name.startsWith("pantalla_") }?.sortedBy { it.name }?.dropLast(120)?.forEach { it.delete() }
             } catch (_: Throwable) {}
         } } catch (_: Throwable) {}
     }
