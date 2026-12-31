@@ -77,10 +77,11 @@ as $$ select coalesce((select sum(valor) from public.equipo_resultados where ts 
   / nullif((select count(*) * 20 from public.equipo_celulares where visto > now() - interval '3 minutes'), 0), 0) $$;
 
 -- Qué tan seguido un celular alcanza la SEGUNDA de dos bolsas de lives distintos, según los segundos que hay entre una y otra.
--- Medido con 1.700 choques reales del 28 y 29 de diciembre.
+-- Con la 0.23 se llega mucho más: de 10 a 15 s alcanzaba el 65 % y ahora el 92 % (30 de diciembre, 486 casos). Como son pocas horas,
+-- estos números van a medio camino entre lo que se sabía de la 0.22 (1.700 casos) y lo nuevo.
 create or replace function public._equipo_llega(hueco numeric) returns numeric language sql immutable set search_path to 'public'
-as $$ select case when hueco is null or hueco >= 35 then 0.93 when hueco >= 25 then 0.87 when hueco >= 20 then 0.70
-  when hueco >= 15 then 0.62 when hueco >= 10 then 0.55 when hueco >= 5 then 0.41 else 0.35 end $$;
+as $$ select case when hueco is null or hueco >= 30 then 0.93 when hueco >= 25 then 0.91 when hueco >= 20 then 0.82
+  when hueco >= 10 then 0.78 when hueco >= 5 then 0.52 else 0.38 end $$;
 
 -- Cuántos celulares se espera que de verdad lleguen a una bolsa. El que viene de otra pocos segundos antes cuenta solo en parte.
 create or replace function public._equipo_van(p_live text, p_abre timestamptz, p_menos uuid default null) returns numeric
@@ -210,12 +211,13 @@ begin
     loop
       declare v1 numeric := public._equipo_van(a.live, a.abre, c.id); v2 numeric := public._equipo_van(a.live2, a.abre2, c.id);
         -- Los que van directo a la segunda, sin pasar antes por otra. Cuando no hay ninguno suelen fallarla todos a la vez,
-        -- así que con menos de 15 s entre las dos se aparta uno para ella (uno que quede libre de verdad).
+        -- así que con menos de 10 s entre las dos se aparta uno para ella (uno sin otra bolsa en los 12 s de antes. Con 25 s,
+        -- tres bolsas seguidas de tres lives dejaban la última sola: a nadie se le podía apartar).
         fijos int := (select count(*) from public.equipo_idas l where l.live = a.live2 and l.abre between a.abre2 - interval '15 seconds' and a.abre2 + interval '15 seconds'
           and not l.control and not l.dejada and l.cuenta_id <> c.id and not exists (select 1 from public.equipo_idas y where y.cuenta_id = l.cuenta_id and y.live <> l.live
-            and not y.control and not y.dejada and y.abre >= l.abre - interval '25 seconds' and y.abre < l.abre)); begin
-        if (v2 < 2 and v1 >= 3) or (fijos < 1 and v1 >= 3 and a.hueco < 15 and not exists (select 1 from public.equipo_idas y where y.cuenta_id = c.id and y.id <> a.id
-              and y.live <> a.live2 and not y.control and not y.dejada and y.abre >= a.abre2 - interval '25 seconds' and y.abre < a.abre2)) or public._equipo_media(a.live2, global) * power(0.96, v2) * (0.93 - public._equipo_llega(a.hueco))
+            and not y.control and not y.dejada and y.abre >= l.abre - interval '12 seconds' and y.abre < l.abre)); begin
+        if (v2 < 2 and v1 >= 3) or (fijos < 1 and v1 >= 3 and a.hueco < 10 and not exists (select 1 from public.equipo_idas y where y.cuenta_id = c.id and y.id <> a.id
+              and y.live <> a.live2 and not y.control and not y.dejada and y.abre >= a.abre2 - interval '12 seconds' and y.abre < a.abre2)) or public._equipo_media(a.live2, global) * power(0.96, v2) * (0.93 - public._equipo_llega(a.hueco))
             > public._equipo_media(a.live, global) * power(0.96, v1) * 0.8 then
           update public.equipo_idas set dejada = true where id = a.id;
           v_soltar := v_soltar || jsonb_build_object('live', coalesce((select q.nombre from public.equipo_bolsas q where q.live = a.live order by q.id desc limit 1), a.live),

@@ -91,6 +91,15 @@ begin
   delete from equipo_idas where true; delete from equipo_bolsas where true;
   for i in 1..8 loop perform equipo('t'||i, false, '{}', '[{"t":"bolsa","live":"Ya","en":70},{"t":"bolsa","live":"Luego","en":90}]'); end loop;
   a := 0; for i in 1..8 loop a := a + jsonb_array_length(equipo('t'||i, false, '{}', '[{"t":"puede","soltar":true}]')->'soltar'); end loop; assert a = 0, 'suelta de mas '||a;
+  -- tres bolsas seguidas de tres lives (visto el 30 de diciembre): a la última, que abre 1 s después de la segunda, no iba nadie directo
+  delete from equipo_bolsas where true; delete from equipo_idas where true;
+  for i in 1..8 loop perform equipo('t'||i, false, '{}', '[{"t":"bolsa","live":"K1","en":60},{"t":"bolsa","live":"K2","en":80},{"t":"bolsa","live":"K3","en":81}]'); end loop;
+  for i in 1..8 loop perform equipo('t'||i, false, '{60,80,81}', '[{"t":"puede","soltar":true}]'); end loop;
+  update equipo_idas set abre = abre - interval '15 seconds' where true; update equipo_bolsas set abre = abre - interval '15 seconds' where true;
+  for i in 1..8 loop perform equipo('t'||i, false, '{45,65,66}', '[{"t":"puede","soltar":true}]'); end loop;
+  update equipo_idas set abre = abre - interval '10 seconds' where true; update equipo_bolsas set abre = abre - interval '10 seconds' where true;
+  for i in 1..8 loop perform equipo('t'||i, false, '{35,55,56}', '[{"t":"puede","soltar":true}]'); end loop;
+  select count(*) filter (where live='k2'), count(*) filter (where live='k3') into a, z from equipo_idas where dejada; assert a between 1 and 4 and z = 0, 'tres seguidas '||a||' '||z;
   -- y al que ya tiene una bolsa se le llama a otra que abre 20 s después
   delete from equipo_idas where true; delete from equipo_bolsas where true;
   perform equipo('t1', false, '{}', '[{"t":"bolsa","live":"Una","en":100}]'); perform equipo('t2', false, '{}', '[{"t":"bolsa","live":"Dos","en":120}]');
