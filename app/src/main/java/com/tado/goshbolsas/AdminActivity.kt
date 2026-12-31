@@ -536,7 +536,7 @@ class AdminActivity : Activity() {
         val tramos = horas.filter { (it + 23) % 24 !in horas }.map { ini -> var f = ini; while ((f + 1) % 24 in horas && (f + 1) % 24 != ini) f = (f + 1) % 24; "de ${h(ini)} a ${h((f + 1) % 24)}" }
         val t = Ui.tarjeta(c)
         t.addView(Ui.texto(c, "Efectividad según la hora", 18f, Ui.TEXTO, true))
-        t.addView(Ui.texto(c, (if (tramos.isEmpty()) "Todavía no se ven horas pico claras." else "GOSH manda más bolsas ${tramos.joinToString(" y ")}.") +
+        t.addView(Ui.texto(c, (if (tramos.isEmpty()) "Todavía no se ven horas pico claras." else "GOSH manda más bolsas ${tramos.joinToString(" y ")}".trimEnd('.') + ".") +
             " Se mide por bolsa disponible, para que un día con pocas bolsas no parezca un mal día del equipo.", 14f).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
         fun parte(d: JSONObject?, nombre: String) {
             val n = d?.optInt("bolsas") ?: 0

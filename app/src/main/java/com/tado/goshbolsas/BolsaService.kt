@@ -390,8 +390,11 @@ class BolsaService : AccessibilityService() {
         val resultado = gano || perdio
         if (!isPopup || resultado) { capturarDesde = 0L; pararRafaga() }
         if (resultado) {
+            // Dos bolsas perdidas seguidas dicen exactamente lo mismo. Antes la segunda se tomaba por un redibujo de la primera y no se
+            // anotaba (30 de diciembre: 210 de 210 tocadas sin resultado venían justo después de otra perdida). Si se tocó, es nueva.
+            val nueva = tocadaAt > 0L
             tocadaAt = 0L; avisoGosh = ""; menorCero = 0L; volviAtras = false
-            if (visTxt != lastResult) {
+            if (nueva || visTxt != lastResult) {
                 lastResult = visTxt; resultadoAt = now
                 // GOSH redibuja el resultado 2 o 3 veces: se anota una sola.
                 val resumen = Deteccion.resumenResultado(visTxt)
