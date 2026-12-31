@@ -640,11 +640,12 @@ class BolsaService : AccessibilityService() {
             if (reaperturas > 0) log("DESTRABADO: ya abren los lives, después de reabrir GOSH $reaperturas ${if (reaperturas == 1) "vez" else "veces"}")
             noEntra.clear(); toquesFallidos = 0; atascos = 0; reaperturas = 0; reabriendoHasta = 0L
             noHallados.remove(normal(live))
+            if (esDirecto(live, now)) { entrandoA = live; entroConEtiqueta = true; vinePorAgenda = true }
             accion = Accion.NADA                     // entramos bien: la lista empieza de cero al volver
         }
         // Este live está agendado para más tarde (contador largo): no esperar aquí, seguir buscando.
         val ag = agenda.entries.firstOrNull { mismoLive(it.key, live) || it.key == live }?.value
-        if (ag != null && ag - now > volverMs() && Prefs.saltar(this)) {
+        if (ag != null && ag - now > volverMs() && Prefs.saltar(this) && !esDirecto(live, now)) {
             if (now - lastSwipe > 1500) {
                 lastSwipe = now
                 performGlobalAction(GLOBAL_ACTION_BACK); volviALista()
@@ -777,14 +778,24 @@ class BolsaService : AccessibilityService() {
     private val noHallados = HashMap<String, Int>()        // lives a los que no se alcanzó a volver, veces seguidas: con 2 se deja pasar un anuncio
     private fun mirarAnuncio(nodes: List<AccessibilityNodeInfo>, screen: Rect, now: Long) {
         if (lastLiveKey.isEmpty()) return                                         // recién entrando: falta saber en qué live estamos
-        val quien = nodes.firstNotNullOfOrNull { n -> Deteccion.anuncio(txt(n))?.takeIf {
-            val r = Rect(); n.getBoundsInScreen(r); r.top < screen.top + screen.height() * 0.35 } } ?: return
-        val k = normal(quien); val antes = anuncios.put(k, now)
+        val cintas = nodes.filter { n -> Deteccion.anuncio(txt(n)) != null && Rect().also { n.getBoundsInScreen(it) }.top < screen.top + screen.height() * 0.35 }
+        val quien = cintas.firstOrNull()?.let { Deteccion.anuncio(txt(it)) } ?: return
+        val k = normal(quien)
+        // Tocar el anuncio lleva directo a ese live, sin buscarlo en la lista. Quedarse allí cuesta casi 3 minutos sin buscar otras, así que
+        // solo se hace con un live que este celular no encontró la última vez, si no está atendiendo una bolsa ni tiene otra cerca.
+        if ((noHallados[k] ?: 0) >= 1 && directoA != k && !mismoLive(lastLiveKey, quien) && Prefs.saltar(this) && Prefs.agenda(this) && !soltada(quien, now) &&
+            now - maxOf(liveSince, ultimaBolsa) > 1500 && !Deteccion.hayTitulo(nodes.map { txt(it) }) &&
+            agenda.none { !mismoLive(it.key, quien) && it.value - now < 200_000 }) {
+            directoA = k; directoHasta = now + 200_000
+            log("ANUNCIO: entro directo a '$quien' por el anuncio, porque no lo encontraba en la lista")
+            tap(cintas.firstOrNull { it.isClickable } ?: cintas.first())
+        } else if (now > directoHasta) directoA = ""
+        val antes = anuncios.put(k, now)
         if (anuncios.size > 100) anuncios.values.removeAll { now - it > 60_000 }
         if (antes != null && now - antes < 15_000) return                         // sigue siendo el mismo anuncio
         if (!Prefs.saltar(this) || !Prefs.agenda(this) || soltada(quien, now)) return
         if (mismoLive(lastLiveKey, quien)) return          // es de este mismo live: aquí ya sale el ícono
-        if ((noHallados[k] ?: 0) >= 2) { noHallados[k] = 1; log("ANUNCIO: '$quien' envió una bolsa, pero este celular no lo encuentra en la lista"); return }
+        if (directoA != k && (noHallados[k] ?: 0) >= 2) { noHallados[k] = 1; log("ANUNCIO: '$quien' envió una bolsa, pero este celular no lo encuentra en la lista"); return }
         val abre = now + ANUNCIO_S * 1000L
         val ya = agenda.entries.firstOrNull { mismoLive(it.key, quien) }
         if (ya != null && Math.abs(ya.value - abre) < 15_000) return
@@ -793,6 +804,8 @@ class BolsaService : AccessibilityService() {
         log("ANUNCIO: '$quien' envió una bolsa, abre en ${mmss(ANUNCIO_S)} más o menos")
     }
     private val ANUNCIO_S = 176
+    private var directoA = ""; private var directoHasta = 0L                     // live al que se entró tocando su anuncio: ahí se espera la bolsa
+    private fun esDirecto(live: String, now: Long) = directoA.isNotEmpty() && now < directoHasta && normal(live) == directoA
 
     // ---------- Celulares en equipo ----------
     // Una llamada de otro celular entra en la agenda como si este hubiera visto la bolsa: va por el mismo camino
@@ -845,6 +858,7 @@ class BolsaService : AccessibilityService() {
         // En equipo: si la otra abre aunque sea 10 s antes y hay tiempo de llegar, se va por esa y se vuelve a esta.
         // Antes se quedaba esperando aquí y perdía la otra (visto: 76 s en un live, dos bolsas perdidas).
         if (equipo.activo && otra != null && otra < z - 10_000 && otra > now + 20_000) return true
+        if (esDirecto(lastLiveKey, now)) return false                     // si se sale, no lo vuelve a encontrar
         return secs * 1000L > LARGO_MS && (otra == null || otra - now > LARGO_MS)
     }
 
@@ -943,7 +957,7 @@ class BolsaService : AccessibilityService() {
     /** Deja todo listo para empezar de cero (al encender desde el botón flotante). */
     private fun reiniciar() {
         accion = Accion.NADA; claveAntes = ""; pasosSubiendo = 0; finIntentos = 0; agenda.clear(); aliasTarjeta.clear(); llamadas.clear(); soltadas.clear(); mapa.olvidarTodo(); noEntra.clear(); toquesFallidos = 0; atascos = 0; reaperturas = 0; reabriendoHasta = 0L
-        capturarDesde = 0L; tocadaAt = 0L; menorCero = 0L; saliendoHasta = 0L; lastResult = ""; lastLiveKey = ""; intentosEntrar.clear(); deslizadas = 0; ultimoTick = 0L; vistosDesdeRecarga.clear(); vacios.clear(); anuncios.clear(); noHallados.clear(); volviAtras = false; pantallaConocida()
+        capturarDesde = 0L; tocadaAt = 0L; menorCero = 0L; saliendoHasta = 0L; lastResult = ""; lastLiveKey = ""; intentosEntrar.clear(); deslizadas = 0; ultimoTick = 0L; vistosDesdeRecarga.clear(); vacios.clear(); anuncios.clear(); noHallados.clear(); directoA = ""; directoHasta = 0L; volviAtras = false; pantallaConocida()
     }
 
     // ===== 3) Lista "EN VIVO" =====
