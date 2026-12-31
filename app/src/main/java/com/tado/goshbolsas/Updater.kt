@@ -61,7 +61,7 @@ object Updater {
                     ultimoEstado = "Tienes la última versión"
                 } else if (pendiente(app) && sp(app).getLong("upd_code", 0) == code) {
                     ok = true; ultimoEstado = "Versión $name lista para instalar"
-                } else if (sp(app).getLong("upd_mala", 0) == code && System.currentTimeMillis() - sp(app).getLong("upd_mala_ts", 0) in 0..3_600_000) {
+                } else if (sp(app).getLong("upd_mala", 0) == code && System.currentTimeMillis() - sp(app).getLong("upd_mala_ts", 0) in 0..sp(app).getLong("upd_mala_ms", 3_600_000)) {
                     ultimoEstado = "La versión $name no se pudo instalar; se vuelve a descargar en un rato"
                 } else {
                     ultimoEstado = "Descargando versión $name…"
@@ -84,8 +84,8 @@ object Updater {
     }
 
     /** Android rechazó el archivo: se borra y se descarga de nuevo dentro de una hora (antes se reintentaba el mismo para siempre). */
-    fun descartar(c: Context) {
-        sp(c).edit().putLong("upd_mala", sp(c).getLong("upd_code", 0)).putLong("upd_mala_ts", System.currentTimeMillis()).remove("upd_code").apply()
+    fun descartar(c: Context, esperar: Long = 3_600_000) {
+        sp(c).edit().putLong("upd_mala", sp(c).getLong("upd_code", 0)).putLong("upd_mala_ts", System.currentTimeMillis()).putLong("upd_mala_ms", esperar).remove("upd_code").apply()
         apk(c).delete()
     }
 

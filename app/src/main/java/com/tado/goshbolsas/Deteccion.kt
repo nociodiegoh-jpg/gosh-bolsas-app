@@ -15,6 +15,14 @@ object Deteccion {
 
     fun hayTitulo(textos: List<String>) = textos.any { t -> t.lines().any { titulo.matches(it.trim()) } }
 
+    // Texto real: "¡exDno envió Monedas de la Suerte! ¡Consíguelas AHORA!". Se pide completo para que un mensaje del chat no engañe.
+    private val anuncioRx = Regex("^¡(\\S.{0,38}?) envió (?:las? |los? )?(?:Monedas|BC)\\b.{0,20}[Ss]uerte! ?¡Consígue.*")
+    /** Quién envió una bolsa, si el texto es el anuncio que GOSH muestra dentro de los demás lives. */
+    fun anuncio(t: String): String? = if (!t.startsWith("¡") || t.contains('\n')) null else anuncioRx.matchEntire(t)?.groupValues?.get(1)?.trim()
+
+    /** La bolsa a la vista abre más tarde, pero hace un instante se tocó otra: falta ver su resultado. @param msToque ms desde el último toque, -1 si no hubo */
+    fun esperarResultado(segundos: Int, msToque: Long) = segundos > 5 && msToque in 0..2500
+
     /** Varias bolsas en un live: ¿conviene pasar a la de al lado? true = derecha, false = izquierda, null = quedarse.
      *  @param visible segundos de la bolsa a la vista; otras: (segundos, está a la derecha) de las que asoman
      *  @param faltaAgendada segundos para la bolsa por la que volvimos a este live, si volvimos por una */

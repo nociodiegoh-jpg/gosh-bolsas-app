@@ -22,6 +22,8 @@ class InstalarReceiver : BroadcastReceiver() {
                 Updater.instalandoDesde = 0; Updater.ultimoEstado = "La instalación falló: $motivo"
                 anotar(c, "Instalación falló ($codigo): $motivo")
                 if (codigo == PackageInstaller.STATUS_FAILURE_INVALID) Updater.descartar(c)
+                // Android (Play Protect) no la deja instalar: insistir cada 10 minutos no sirve (tadoxwalo, 45 veces en una tarde). Se prueba cada 6 horas.
+                else if (motivo?.contains("VERIFICATION") == true) Updater.descartar(c, 6 * 3_600_000L)
             }
         }
     }
