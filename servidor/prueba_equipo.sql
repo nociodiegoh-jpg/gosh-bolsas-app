@@ -91,6 +91,15 @@ begin
   delete from equipo_idas where true; delete from equipo_bolsas where true;
   for i in 1..8 loop perform equipo('t'||i, false, '{}', '[{"t":"bolsa","live":"Ya","en":70},{"t":"bolsa","live":"Luego","en":90}]'); end loop;
   a := 0; for i in 1..8 loop a := a + jsonb_array_length(equipo('t'||i, false, '{}', '[{"t":"puede","soltar":true}]')->'soltar'); end loop; assert a = 0, 'suelta de mas '||a;
+  -- tres bolsas seguidas de tres lives (visto el 30 de diciembre): a la última, que abre 1 s después de la segunda, no iba nadie directo
+  delete from equipo_bolsas where true; delete from equipo_idas where true;
+  for i in 1..8 loop perform equipo('t'||i, false, '{}', '[{"t":"bolsa","live":"K1","en":60},{"t":"bolsa","live":"K2","en":80},{"t":"bolsa","live":"K3","en":81}]'); end loop;
+  for i in 1..8 loop perform equipo('t'||i, false, '{60,80,81}', '[{"t":"puede","soltar":true}]'); end loop;
+  update equipo_idas set abre = abre - interval '15 seconds' where true; update equipo_bolsas set abre = abre - interval '15 seconds' where true;
+  for i in 1..8 loop perform equipo('t'||i, false, '{45,65,66}', '[{"t":"puede","soltar":true}]'); end loop;
+  update equipo_idas set abre = abre - interval '10 seconds' where true; update equipo_bolsas set abre = abre - interval '10 seconds' where true;
+  for i in 1..8 loop perform equipo('t'||i, false, '{35,55,56}', '[{"t":"puede","soltar":true}]'); end loop;
+  select count(*) filter (where live='k2'), count(*) filter (where live='k3') into a, z from equipo_idas where dejada; assert a between 1 and 4 and z = 0, 'tres seguidas '||a||' '||z;
   -- y al que ya tiene una bolsa se le llama a otra que abre 20 s después
   delete from equipo_idas where true; delete from equipo_bolsas where true;
   perform equipo('t1', false, '{}', '[{"t":"bolsa","live":"Una","en":100}]'); perform equipo('t2', false, '{}', '[{"t":"bolsa","live":"Dos","en":120}]');
@@ -117,6 +126,24 @@ begin
   update equipo_idas set abre = now() + interval '30 seconds' where live='nueva' and cuenta_id=(select id from cuentas where usuario='c2');
   perform equipo('t2', false, '{}', '[{"t":"nopude","live":"Nueva"}]');
   assert (select dejada and fallo from equipo_idas where live='nueva' and cuenta_id=(select id from cuentas where usuario='c2')), 'nopude';
+  -- bolsa conocida por un anuncio: se llama a los demás; la hora leída del contador la corrige y no se duplica
+  delete from equipo_idas where true; delete from equipo_bolsas where true;
+  perform equipo('t1', false, '{}', '[{"t":"bolsa","live":"Anun Ciada","en":176,"n":1,"anuncio":true}]');
+  assert equipo('t3', true)->'ir'->>'tarjeta' = 'Anun Ciada', 'anuncio llama'; assert equipo('t1', true)->>'ir' is null, 'anuncio propio';
+  perform equipo('t4', false, '{}', '[{"t":"bolsa","live":"Anun Ciada","tarjeta":"Anun","en":168,"n":2}]');
+  perform equipo('t5', false, '{}', '[{"t":"bolsa","live":"Anun Ciada","en":174,"n":1,"anuncio":true}]');
+  assert (select count(*) = 1 and bool_and(not anuncio and tarjeta = 'Anun' and cuantas = 2 and abre = now() + interval '168 seconds') from equipo_bolsas), 'anuncio corregido';
+  assert (select anuncio from equipo_idas where cuenta_id=(select id from cuentas where usuario='c1')), 'ida de anuncio';
+  perform equipo('t1', false, '{}', '[{"t":"bolsa","live":"Anun Ciada","en":168,"n":2}]');
+  assert (select count(*) = 1 and bool_and(not anuncio) from equipo_idas where cuenta_id=(select id from cuentas where usuario='c1')), 'ida confirmada';
+  -- dos bolsas leídas del contador con 8 s entre ellas siguen siendo dos
+  delete from equipo_idas where true; delete from equipo_bolsas where true;
+  perform equipo('t1', false, '{}', '[{"t":"bolsa","live":"D","en":100},{"t":"bolsa","live":"D","en":108}]'); assert (select count(*) from equipo_bolsas) = 2, 'dos seguidas';
+  -- un anuncio no levanta a un celular atascado ni a un live que nunca ve
+  delete from equipo_idas where true; delete from equipo_bolsas where true;
+  insert into equipo_idas(cuenta_id,live,abre,ts,llamado) select id,'nove',now()-g*interval '10 minutes',now()-g*interval '10 minutes',true from cuentas, generate_series(1,2) g where usuario='c2';
+  insert into equipo_idas(cuenta_id,live,abre,llamado,anuncio) select id,'nove',now()-interval '40 minutes',false,true from cuentas where usuario='c2';
+  perform equipo('t1', false, '{}', '[{"t":"bolsa","live":"No Ve","en":120}]'); assert equipo('t2', true)->>'ir' is null, 'anuncio levanta ciego';
   -- datos raros no rompen
   perform admin_equipo('t1', true);
   perform equipo('t2', true, null, '[{"t":"bolsa","live":"","en":5},{"t":"bolsa","live":"Z","en":"x"},{"t":"resultado","live":"Z","cantidad":"-1"},{}, 3]');

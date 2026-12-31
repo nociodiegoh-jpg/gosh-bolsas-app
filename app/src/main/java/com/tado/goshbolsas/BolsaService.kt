@@ -619,6 +619,12 @@ class BolsaService : AccessibilityService() {
             // En la lista: lo que se sepa del live anterior ya no vale. Antes, al volver a un live agendado,
             // se seguía usando la hora de la primera visita y salía al instante ("SIN ICONO" con "Cargando…").
             if (enLista) { lastLiveKey = ""; saliendoHasta = 0L }
+            // Recién reabierto GOSH por estar atascado: puede quedar en Inicio. Se toca EN VIVO sin esperar los 45 s de siempre.
+            if (enLista) reabriendoHasta = 0L
+            else if (now < reabriendoHasta && Prefs.saltar(this)) {
+                if (tabVivo != null && !filtrosVivo && now - lastSwipe > 3_000) { lastSwipe = now; tap(tabVivo) }
+                requestScan(700); return
+            }
             if (enLista) { pantallaConocida(); if (Prefs.saltar(this)) scanList(nodes, screen, now) }
             else if (Prefs.saltar(this)) recuperar(nodes, screen, now, tabVivo, filtrosVivo)
             return
@@ -630,7 +636,8 @@ class BolsaService : AccessibilityService() {
         if (live != lastLiveKey) {
             lastLiveKey = live; liveSince = now; ultimaBolsa = 0L
             sinCapturaSeguidos = 0; tocoCapturar = false; aperturasSinPopup = 0
-            noEntra.clear(); toquesFallidos = 0
+            if (reaperturas > 0) log("DESTRABADO: ya abren los lives, después de reabrir GOSH $reaperturas ${if (reaperturas == 1) "vez" else "veces"}")
+            noEntra.clear(); toquesFallidos = 0; atascos = 0; reaperturas = 0; reabriendoHasta = 0L
             noHallados.remove(normal(live))
             accion = Accion.NADA                     // entramos bien: la lista empieza de cero al volver
         }
@@ -780,7 +787,7 @@ class BolsaService : AccessibilityService() {
         val abre = now + ANUNCIO_S * 1000L
         val ya = agenda.entries.firstOrNull { mismoLive(it.key, quien) }
         if (ya != null && Math.abs(ya.value - abre) < 15_000) return
-        equipo.bolsa(quien, "", ANUNCIO_S, 1)
+        if (equipo.activo && !equipo.anuncio(quien, ANUNCIO_S)) return
         if (ya == null) agenda[quien] = abre                                      // si ya hay otra de ese live, abre antes: se va por esa
         log("ANUNCIO: '$quien' envió una bolsa, abre en ${mmss(ANUNCIO_S)} más o menos")
     }
@@ -934,7 +941,7 @@ class BolsaService : AccessibilityService() {
 
     /** Deja todo listo para empezar de cero (al encender desde el botón flotante). */
     private fun reiniciar() {
-        accion = Accion.NADA; claveAntes = ""; pasosSubiendo = 0; finIntentos = 0; agenda.clear(); aliasTarjeta.clear(); llamadas.clear(); soltadas.clear(); mapa.olvidarTodo(); noEntra.clear(); toquesFallidos = 0
+        accion = Accion.NADA; claveAntes = ""; pasosSubiendo = 0; finIntentos = 0; agenda.clear(); aliasTarjeta.clear(); llamadas.clear(); soltadas.clear(); mapa.olvidarTodo(); noEntra.clear(); toquesFallidos = 0; atascos = 0; reaperturas = 0; reabriendoHasta = 0L
         capturarDesde = 0L; tocadaAt = 0L; menorCero = 0L; saliendoHasta = 0L; lastResult = ""; lastLiveKey = ""; intentosEntrar.clear(); deslizadas = 0; ultimoTick = 0L; vistosDesdeRecarga.clear(); vacios.clear(); anuncios.clear(); noHallados.clear(); volviAtras = false; pantallaConocida()
     }
 
@@ -1011,6 +1018,7 @@ class BolsaService : AccessibilityService() {
 
     // Hubo celulares hasta una hora tocando lives sin que ninguno abriera (29 y 30 de diciembre), y nadie se enteraba.
     private val noEntra = HashSet<String>(); private var toquesFallidos = 0; private var avisoNoEntra = 0L
+    private var atascos = 0; private var reaperturas = 0; private var reabriendoHasta = 0L
     /** Un toque a un live no abrió. Devuelve true si se tocó la pestaña y hay que esperar. */
     private fun noEntro(nodes: List<AccessibilityNodeInfo>, now: Long): Boolean {
         toquesFallidos++; noEntra.add(entrandoA)
@@ -1022,8 +1030,10 @@ class BolsaService : AccessibilityService() {
             log("EQUIPO: no puedo entrar a '$toca', que vaya otro")
             if (noEntra.size < 2) toquesFallidos = 0
         }
-        if (toquesFallidos >= 6 && noEntra.size >= 2 && now - avisoNoEntra > 120_000) {
-            avisoNoEntra = now
+        if (toquesFallidos >= 6 && noEntra.size >= 2 && (atascos == 0 || now - avisoNoEntra > (if (atascos == 1) 25_000L else if (atascos <= 4) 180_000L else 1_200_000L))) {
+            avisoNoEntra = now; atascos++
+            // El 30 de diciembre volver a la pestaña no sirvió ninguna de las 7 veces (patrona, 17 minutos): se reabre GOSH.
+            if (atascos >= 2 && reabrirGosh(now)) return true
             // Solo textos de botones que no son lives, para saber qué hay en pantalla.
             val botones = nodes.filter { it.className?.endsWith("Button") == true && !esTarjeta(it) }.map { txt(it).lines().first().take(20) }.filter { it.isNotEmpty() }.take(6)
             log("ATASCADO: toqué ${noEntra.size} lives y ninguno abre. Vuelvo a la pestaña EN VIVO. Botones: ${botones.joinToString(" | ")}")
@@ -1032,6 +1042,22 @@ class BolsaService : AccessibilityService() {
             return true
         }
         return false
+    }
+
+    /** Vuelve a abrir GOSH desde cero, como si la persona lo cerrara y lo abriera. No pasa antes por el inicio del celular:
+     *  si el celular no deja abrir apps solas, GOSH se queda donde estaba y no se pierde nada. */
+    private fun reabrirGosh(now: Long): Boolean {
+        val abrir = try { packageManager.getLaunchIntentForPackage(GOSH) } catch (_: Throwable) { null }
+        if (abrir == null) { log("ATASCADO: no pude reabrir GOSH (no encuentro la app)"); return false }
+        try { startActivity(abrir.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)) }
+        catch (t: Throwable) { log("ATASCADO: no pude reabrir GOSH: ${t.javaClass.simpleName}"); return false }
+        reaperturas++
+        log("ATASCADO: siguen sin abrir los lives (${noEntra.size}). Reabro GOSH, intento $reaperturas")
+        pararRafaga(); volviALista(); pasosSubiendo = 0; mapa.olvidarTodo(); vistosDesdeRecarga.clear(); visitados.clear(); intentosEntrar.clear()
+        noEntra.clear(); toquesFallidos = 0; lastSwipe = now; reabriendoHasta = now + 40_000
+        // Al arrancar puede no llegar ningún evento de GOSH: se mira igual.
+        for (s in longArrayOf(6_000, 12_000, 20_000)) h.postDelayed({ if (Prefs.auto(this)) requestScan(15) }, s)
+        return true
     }
 
     private fun libre(nombre: String, now: Long) =
