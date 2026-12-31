@@ -517,6 +517,41 @@ class AdminActivity : Activity() {
         val caja = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         lista.addView(caja)
         pedirEquipo(caja, null)
+        val medida = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        lista.addView(medida)
+        Thread {
+            // Si el servidor todavía no la tiene o falla, simplemente no sale: el resto de la pantalla sigue igual.
+            val j = try { Cuenta.adminEfectividad(this) } catch (t: Throwable) { null }
+            if (j != null) runOnUiThread { if (!isFinishing && medida.parent != null) pintarEfectividad(medida, j) }
+        }.start()
+    }
+
+    /** Cuántas bolsas disponibles se ganaron y cuánto dejó cada una, separando las horas en que GOSH manda más. */
+    private fun pintarEfectividad(caja: LinearLayout, j: JSONObject) {
+        val c = this
+        val semana = j.optJSONObject("semana") ?: return
+        val horas = j.optJSONArray("horas_pico")?.let { a -> (0 until a.length()).map { a.optInt(it) } }.orEmpty()
+        fun h(x: Int) = "${if (x % 12 == 0) 12 else x % 12} ${if (x < 12) "a. m." else "p. m."}"
+        // Horas seguidas en un solo tramo, aunque pasen por la medianoche.
+        val tramos = horas.filter { (it + 23) % 24 !in horas }.map { ini -> var f = ini; while ((f + 1) % 24 in horas && (f + 1) % 24 != ini) f = (f + 1) % 24; "de ${h(ini)} a ${h((f + 1) % 24)}" }
+        val t = Ui.tarjeta(c)
+        t.addView(Ui.texto(c, "Efectividad según la hora", 18f, Ui.TEXTO, true))
+        t.addView(Ui.texto(c, (if (tramos.isEmpty()) "Todavía no se ven horas pico claras." else "GOSH manda más bolsas ${tramos.joinToString(" y ")}".trimEnd('.') + ".") +
+            " Se mide por bolsa disponible, para que un día con pocas bolsas no parezca un mal día del equipo.", 14f).apply { setPadding(0, Ui.dp(c, 8), 0, 0) })
+        fun parte(d: JSONObject?, nombre: String) {
+            val n = d?.optInt("bolsas") ?: 0
+            if (d == null || n == 0) return
+            fun pct(k: String, de: Int) = if (de > 0) "${Math.round(100.0 * d.optInt(k) / de)} %" else "0 %"
+            t.addView(Ui.texto(c, "$nombre: ${Ui.num(n.toDouble())} bolsas", 15f, Ui.TEXTO, true).apply { setPadding(0, Ui.dp(c, 14), 0, 0) })
+            t.addView(Ui.texto(c, "${pct("con_premio", n)} las ganó al menos uno y ${pct("sin_nadie", n)} se fue sin nadie. Llegó el ${pct("llegaron", d.optInt("puestos"))} de los celulares que iban. " +
+                "Cada bolsa dejó ${Ui.cop(pesosMonBc(d.optDouble("valor", 0.0), 0.0) / n)}.", 13f, Ui.SUAVE))
+        }
+        for ((k, cuando) in listOf("dia" to "últimas 24 h", "semana" to "últimos 7 días")) {
+            val x = (if (k == "semana") semana else j.optJSONObject(k)) ?: continue
+            parte(x.optJSONObject("pico"), "En pico, $cuando"); parte(x.optJSONObject("resto"), "Fuera de pico, $cuando")
+        }
+        t.addView(Ui.nota(c, "Pesos con el 10 % del retiro ya descontado.", Icono.BILLETE))
+        caja.addView(t)
     }
 
     private fun pedirEquipo(caja: LinearLayout, activar: Boolean?) {

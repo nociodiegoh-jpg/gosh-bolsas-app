@@ -33,6 +33,7 @@ class Equipo(
     private var enviando = false
     private var ultimaRespuesta = 0L
     private val avisadas = ArrayList<Triple<String, Long, Int>>()   // (live, hora en que abre, cuántas hay) ya avisadas
+    private val anunciadas = ArrayList<Pair<String, Long>>()        // las que se supieron por un anuncio: no tapan la hora exacta
     private val miVacio = HashMap<String, Long>()         // lives que ESTE celular encontró sin bolsa
     private val vacios = HashMap<String, Long>()          // lives que otros encontraron sin bolsa -> hasta cuándo saltarlos
 
@@ -62,6 +63,19 @@ class Equipo(
         avisadas.removeAll { it.second < SystemClock.uptimeMillis() - 10_000 }
         avisadas.add(Triple(k, abre, cuantas))
         anotar(JSONObject().put("t", "bolsa").put("live", live).put("tarjeta", tarjeta).put("en", segundos).put("n", cuantas))
+    }
+
+    /** Dentro de un live salió "¡NOMBRE envió Monedas de la Suerte!": hay bolsa en el live de NOMBRE. La hora es aproximada;
+     *  el servidor la corrige apenas alguien entra y lee el contador. Se avisa una sola vez aunque el anuncio dure varios segundos.
+     *  @return true si es nueva (para anotarla también en la agenda) */
+    fun anuncio(live: String, segundos: Int): Boolean {
+        if (!activo || live.isEmpty()) return false
+        val k = clave(live); val now = SystemClock.uptimeMillis(); val abre = now + segundos * 1000L
+        anunciadas.removeAll { it.second < now - 10_000 }
+        if (avisadas.any { it.first == k && Math.abs(it.second - abre) < 20_000 } || anunciadas.any { it.first == k && Math.abs(it.second - abre) < 20_000 }) return false
+        anunciadas.add(k to abre)
+        anotar(JSONObject().put("t", "bolsa").put("live", live).put("tarjeta", "").put("en", segundos).put("n", 1).put("anuncio", true))
+        return true
     }
 
     /** Se entró por la etiqueta "Recompensas" y no había ninguna bolsa. */
@@ -134,7 +148,7 @@ class Equipo(
     private fun poner(v: Boolean, por: String) {
         activo = v
         log("EQUIPO: ${if (v) "encendido" else "apagado"} ($por)")
-        hechos.clear(); avisadas.clear(); miVacio.clear(); vacios.clear()
+        hechos.clear(); avisadas.clear(); anunciadas.clear(); miVacio.clear(); vacios.clear()
         if (!v) alApagar()
         h.removeCallbacks(turno); h.postDelayed(turno, if (v) 1_000L else 120_000L)
     }
