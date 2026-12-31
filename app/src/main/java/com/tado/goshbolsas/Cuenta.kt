@@ -78,6 +78,8 @@ object Cuenta {
     /** Celulares en equipo: prender, apagar o (con null) consultar. Devuelve {activo, cambiado, nivel, llamadas, ganadas}. */
     fun adminEquipo(c: Context, activo: Boolean?) = JSONObject(rpc("admin_equipo",
         JSONObject().put("p_token", token(c)).apply { if (activo != null) put("p_activo", activo) }))
+    /** Efectividad del equipo en horas pico y fuera de pico: {horas_pico, dias, dia:{pico,resto}, semana:{pico,resto}}. */
+    fun adminEfectividad(c: Context) = JSONObject(rpc("admin_efectividad", JSONObject().put("p_token", token(c))))
     /** Todo lo de un día (fecha "yyyy-MM-dd"): por hora, por cuenta y totales. */
     fun adminDia(c: Context, fecha: String) =
         JSONObject(rpc("admin_dia", JSONObject().put("p_token", token(c)).put("p_fecha", fecha)))
