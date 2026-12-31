@@ -514,8 +514,8 @@ class BolsaService : AccessibilityService() {
                         val r = Rect(); c.getBoundsInScreen(r); Triple(r.exactCenterY(), r.width(), r.height()) }
                     btnY = Deteccion.alturaBoton(rb.exactCenterY(), rb.width(), imgs)
                 }
-                // Bolsas seguidas: al llegar a 0, GOSH a veces cambia solo a la siguiente, con su contador largo. Antes el bot la
-                // agendaba y se salía en ese instante, sin ver el premio de la que acababa de abrir (42 casos el 30 de diciembre).
+                // Bolsas seguidas: al llegar a 0, GOSH a veces cambia solo a la siguiente, con su contador largo. Si aún no
+                // se vio el resultado de la que acaba de abrir, no conviene agendar esa y salirse en ese instante.
                 // Ahora espera 2,5 s después del último toque y, si la anterior sigue al lado, vuelve a ella.
                 if (secs != null && Deteccion.esperarResultado(secs, if (tocadaAt > 0L) now - tocadaAt else -1L)) {
                     pararRafaga()
