@@ -472,7 +472,8 @@ class BolsaService : AccessibilityService() {
         // "Recogiendo..." es el botón de la bolsa mientras GOSH procesa el toque. Antes bastaba la palabra
         // en cualquier parte (había un live llamado "Recogiendo pal aguinaldo" que lo confundía).
         if (isPopup && nodes.any { n -> txt(n).lines().any { recogiendoRx.matches(it.trim()) } }) {
-            pararRafaga(); ultimaBolsa = now; requestScan(100); return
+            // GOSH recibió el toque: el plazo para ver el resultado cuenta desde aquí (visto en cegar, 9:43 p. m.: pasó a la siguiente sin anotarse).
+            pararRafaga(); ultimaBolsa = now; tocadaAt = now; requestScan(100); return
         }
         if (!isPopup) { volviAtras = false; ultSecs = null; ceroAt = 0L; popupRaroDesde = 0L; cambiosPagina = 0; menorCero = 0L }
         // Se tocó la bolsa y la ventana se cerró sin decir si se ganó o se perdió: se anota lo que haya dicho GOSH.
